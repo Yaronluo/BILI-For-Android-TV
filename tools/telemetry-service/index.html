@@ -1,0 +1,433 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="color-scheme" content="light" />
+    <title>BILI · 数据控制台</title>
+    <link rel="stylesheet" href="/style.css" />
+    <link rel="stylesheet" href="/console.css" />
+    <script src="/report-format.js" defer></script>
+    <script src="/app.js" defer></script>
+    <script src="/management.js" defer></script>
+  </head>
+  <body>
+    <aside class="sidebar">
+      <a class="brand" href="#overview"
+        ><span class="brand-mark">B</span
+        ><span>BILI<span class="brand-sub">数据控制台</span></span></a
+      >
+      <nav id="navigation">
+        <a href="#overview" data-page="overview" class="selected"
+          ><span aria-hidden="true">◫</span>使用概览</a
+        ><a href="#quality" data-page="quality"
+          ><span aria-hidden="true">◷</span>播放质量</a
+        ><a href="#audience" data-page="audience"><span>▥</span>版本与设备</a
+        ><a href="#receiving" data-page="receiving"
+          ><span aria-hidden="true">⇄</span>接收状态</a
+        >
+        <a href="#diagnostics" data-page="diagnostics"
+          ><span>▤</span>问题报告</a
+        >
+      </nav>
+      <div class="side-bottom">
+        <span class="private-dot"></span>管理员空间
+        <button id="logout" class="text-button">退出登录</button>
+      </div>
+    </aside>
+    <main>
+      <div class="topbar">
+        <span>BILI / <b id="breadcrumb">运行概览</b></span>
+        <div>
+          <span class="connection" id="connection">等待连接</span
+          ><button id="top-logout" class="text-button" hidden>退出</button
+          ><span class="avatar">Y</span>
+        </div>
+      </div>
+      <section id="login" class="login-panel">
+        <h1>登录管理控制台</h1>
+        <label
+          >账号<input id="username" autocomplete="username" placeholder="输入管理员账号"
+        /></label>
+        <label
+          >密码<input
+            id="password"
+            type="password"
+            autocomplete="current-password"
+            placeholder="输入登录密码" /></label
+        ><button id="connect" class="primary">进入控制台 <span>→</span></button>
+      </section>
+      <div id="message" role="alert" hidden></div>
+      <div id="workspace" hidden>
+        <header class="page-heading">
+          <div>
+            <div class="title-line">
+              <h1 id="page-title">使用概览</h1>
+              <button
+                id="page-help"
+                class="help-button"
+                aria-label="了解本页功能"
+              >
+                ?
+              </button>
+            </div>
+          </div>
+          <div class="heading-actions">
+            <button id="export" class="button">导出每日 CSV</button
+            ><button id="refresh" class="primary">刷新</button>
+          </div>
+        </header>
+        <section class="controls" aria-label="数据筛选">
+          <div class="channel-strip">
+            <span class="channel-caption"
+              >版本渠道
+              <button
+                class="help-button"
+                data-help="channels"
+                aria-label="版本渠道说明"
+              >
+                ?
+              </button></span
+            >
+            <div id="channels" role="group" aria-label="数据范围">
+              <button data-channel="production" aria-pressed="true">
+                正式版 <span>0</span></button
+              ><button data-channel="beta" aria-pressed="false">
+                Beta <span>0</span></button
+              ><button data-channel="debug" aria-pressed="false">
+                Debug <span>0</span>
+              </button>
+              <button data-channel="unknown" aria-pressed="false" hidden>
+                旧版未分类 <span>0</span>
+              </button>
+            </div>
+            <label class="auto-control"
+              ><input id="auto" type="checkbox" checked />自动刷新
+              <span id="countdown">30s</span></label
+            >
+          </div>
+          <section class="filter-panel">
+            <div class="filter-top">
+              <div id="ranges" class="segmented">
+                <button data-days="1">今天</button
+                ><button data-days="7" class="selected">近 7 天</button
+                ><button data-days="30">近 30 天</button
+                ><button data-days="90">近 90 天</button>
+              </div>
+              <label class="environment-control"
+                >运行设备
+                <button
+                  class="help-button"
+                  data-help="environment"
+                  aria-label="运行设备说明"
+                >
+                  ?</button
+                ><select id="environment" aria-label="运行设备">
+                  <option value="">全部设备</option>
+                  <option value="physical">实体设备</option>
+                  <option value="emulator">模拟器</option>
+                  <option value="unknown">未知（旧数据）</option>
+                </select></label
+              >
+              <div class="date-range">
+                <input id="start" type="date" aria-label="开始日期" /><span
+                  >—</span
+                ><input id="end" type="date" aria-label="结束日期" /><button
+                  id="apply"
+                  class="button small-button"
+                >
+                  应用
+                </button>
+              </div>
+              <button
+                id="toggle-filters"
+                class="text-button"
+                aria-expanded="false"
+              >
+                筛选条件 <span id="filter-count"></span>⌄
+              </button>
+            </div>
+            <div id="advanced" hidden>
+              <label
+                >应用版本<select id="version">
+                  <option value="">全部版本</option>
+                </select></label
+              ><label
+                >设备品牌<select id="brand">
+                  <option value="">全部品牌</option>
+                </select></label
+              ><label
+                >设备型号<select id="model">
+                  <option value="">全部型号</option>
+                </select></label
+              ><label
+                >Android API<select id="android">
+                  <option value="">全部系统</option>
+                </select></label
+              ><button id="reset" class="text-button">清除筛选</button>
+            </div>
+          </section>
+        </section>
+        <div id="channel-notice" class="notice" hidden></div>
+        <div class="sync-line">
+          <span id="status">尚未查询</span
+          ><span id="last-received">最近收到数据：—</span>
+        </div>
+        <div id="view-overview" class="view">
+          <div class="overview-hero">
+            <section
+              id="online-panel"
+              class="online-panel"
+              aria-labelledby="online-heading"
+            >
+              <div class="online-heading">
+                <span class="online-dot" aria-hidden="true"></span>
+                <div>
+                  <h2 id="online-heading">
+                    当前在线设备
+                    <button
+                      class="help-button"
+                      data-help="online"
+                      aria-label="当前在线设备说明"
+                    >
+                      ?
+                    </button>
+                  </h2>
+                  <p>按上方筛选 · 最近2分钟收到在线确认</p>
+                </div>
+              </div>
+              <strong id="online-value">—</strong>
+              <div class="online-freshness">
+                <span id="online-status" role="status">等待读取</span
+                ><time id="online-updated"></time>
+              </div>
+            </section>
+            <div class="overview-metrics">
+              <div id="cards" class="cards"></div>
+              <p class="device-count-note">
+                设备按软件安装记录计算；重装或清除数据可能重复计数，不是人数或下载量。
+              </p>
+            </div>
+          </div>
+          <div class="overview-grid">
+            <section class="panel chart-panel">
+              <div class="panel-heading">
+                <div>
+                  <h2>
+                    使用趋势
+                    <button
+                      class="help-button"
+                      data-help="trend"
+                      aria-label="使用趋势说明"
+                    >
+                      ?
+                    </button>
+                  </h2>
+                  <p id="chart-caption">同一台设备一天只算一次</p>
+                </div>
+                <div class="legend">
+                  <span class="blue-dot"></span>使用设备
+                  <span class="pink-dot"></span>首次记录
+                </div>
+              </div>
+              <div class="chart-wrap">
+                <svg
+                  id="chart"
+                  role="img"
+                  aria-label="每天使用设备与首次记录设备的变化"
+                ></svg>
+                <div id="chart-tooltip" hidden></div>
+              </div>
+              <div class="chart-footer">
+                <span id="period-label"></span
+                ><button
+                  id="toggle-trend"
+                  class="text-button"
+                  aria-expanded="false"
+                >
+                  查看每日明细 ↓
+                </button>
+              </div>
+              <div id="trend-details" hidden>
+                <div class="scroll"><table id="trend"></table></div>
+              </div>
+            </section>
+            <section class="panel retention-panel">
+              <div class="panel-heading">
+                <div>
+                  <h2>
+                    后续是否继续使用
+                    <button
+                      class="help-button"
+                      data-help="retention"
+                      aria-label="后续是否继续使用说明"
+                    >
+                      ?
+                    </button>
+                  </h2>
+                </div>
+              </div>
+              <div id="retention"></div>
+            </section>
+          </div>
+          <div class="overview-grid bottom-grid">
+            <section class="panel">
+              <div class="panel-heading">
+                <div>
+                  <h2>版本分布</h2>
+                </div>
+                <a href="#audience">查看详情 ↗</a>
+              </div>
+              <div id="version-bars"></div>
+            </section>
+            <section class="panel">
+              <div class="panel-heading">
+                <div>
+                  <h2>播放体验速览</h2>
+                </div>
+                <a href="#quality">查看详情 ↗</a>
+              </div>
+              <div id="quality-preview" class="preview-metrics"></div>
+            </section>
+          </div>
+        </div>
+        <div id="view-quality" class="view" hidden>
+          <div id="quality-cards" class="cards"></div>
+          <section class="panel playback-error-panel">
+            <div class="panel-heading">
+              <div><h2>播放错误记录 <button class="help-button" data-help="playbackErrors" aria-label="播放错误说明">?</button></h2><p id="playback-error-count"></p></div>
+              <div class="error-filters">
+                <select id="error-category" aria-label="错误分类">
+                  <option value="">全部分类</option><option value="network">网络 / 读取</option><option value="source">媒体解析</option><option value="decoder">解码</option><option value="audio">音频</option><option value="drm">DRM</option><option value="other">其他</option>
+                </select>
+                <input id="error-search" type="search" aria-label="搜索播放错误" placeholder="错误码、异常、版本或机型" />
+                <button id="error-reset" class="text-button">清除</button>
+              </div>
+            </div>
+            <div class="error-workspace">
+              <aside><h3>常见错误</h3><div id="playback-error-groups"></div></aside>
+              <div id="playback-errors"></div>
+            </div>
+          </section>
+          <section class="panel">
+            <div class="panel-heading">
+              <div>
+                <h2>
+                  应用崩溃记录
+                  <button
+                    class="help-button"
+                    data-help="crashes"
+                    aria-label="应用崩溃记录说明"
+                  >
+                    ?
+                  </button>
+                </h2>
+              </div>
+              <label class="search-label"
+                >搜索异常<input
+                  id="crash-search"
+                  type="search"
+                  placeholder="异常、版本或设备"
+              /></label>
+            </div>
+            <div class="scroll"><table id="crashes"></table></div>
+          </section>
+        </div>
+        <div id="view-audience" class="view" hidden>
+          <div id="groups" class="distribution-grid"></div>
+        </div>
+        <div id="view-receiving" class="view" hidden>
+          <div id="receiving-cards" class="cards"></div>
+          <section class="panel">
+            <div class="panel-heading">
+              <div>
+                <h2>最近收到的数据</h2>
+                <p>最近 50 条</p>
+              </div>
+              <label class="search-label"
+                >搜索记录<input
+                  id="receipt-search"
+                  type="search"
+                  placeholder="版本、品牌或事件类型"
+              /></label>
+            </div>
+            <div class="scroll"><table id="receipts"></table></div>
+          </section>
+        </div>
+        <div id="view-diagnostics" class="view" hidden>
+          <p id="diagnostic-storage" class="panel muted" role="status">正在读取存储状态…</p>
+          <div class="diagnostic-grid">
+            <section class="panel diagnostic-list">
+              <div class="panel-heading">
+                <div>
+                  <h2>报告收件箱</h2>
+                  <p id="diagnostic-count">等待读取</p>
+                </div>
+              </div>
+              <label class="search-label"
+                >查找报告<input
+                  id="diagnostic-search"
+                  type="search"
+                  placeholder="报告编号、版本、上传来源或原因"
+              /></label>
+              <div id="diagnostic-list" aria-live="polite"></div>
+            </section>
+            <section class="panel diagnostic-detail">
+              <div class="panel-heading">
+                <div>
+                  <h2 id="diagnostic-title">报告详情</h2>
+                  <p id="diagnostic-detail-hint"></p>
+                </div>
+                <button id="diagnostic-download" class="primary" hidden>
+                  下载完整 ZIP
+                </button>
+                <a id="diagnostic-save" class="primary" hidden download
+                  >保存 ZIP</a
+                >
+              </div>
+              <div
+                id="diagnostic-save-status"
+                class="download-status"
+                role="status"
+                hidden
+              ></div>
+              <div id="diagnostic-management"></div>
+              <div id="diagnostic-preview">
+                <div class="empty-cell">请选择报告</div>
+              </div>
+            </section>
+          </div>
+        </div>
+        <footer>
+          <span>UTC日期 · 北京时间08:00换日</span
+          ><button id="toggle-notes" class="text-button" aria-expanded="false">
+            这些数字怎么算 ⌄
+          </button>
+        </footer>
+        <div id="notes" class="panel explanation" hidden>
+          <h2>这些数字怎么算</h2>
+          <p>
+            设备按软件安装记录区分。同一台重复使用只算一次，重装或清除数据可能再次计数，所以不是人数或下载量。只有成功传回服务器的数据才会显示。累计记录设备不跟随日期、具体版本号或机型筛选；渠道接近容量上限时，长期未上报的设备索引会被释放，该设备再次上报后重新计入，但不计为新增。
+          </p>
+          <p>
+            一次播放器从启动到结束，通常计一次播放；切换画质重建播放器也可能多计一次。出错比例是出过错的播放次数占比，不代表最终失败。平均等待画面时间只算成功出画面的播放；播放中等待占比不算暂停和第一次加载。
+          </p>
+          <p>
+            普通使用统计约15分钟发送一次，播放结束后才生成播放统计；播放错误优先发送。在线设备另行计算，离开软件或断网后最多约2分钟才会减少。完整日志需要用户手动确认上传，报告保留14天。
+          </p>
+          <p>设备和错误明细保留90天，每日合计保留400天；累计设备记录持续保留。</p>
+        </div>
+      </div>
+    </main>
+    <div id="toast" role="status" hidden></div>
+    <dialog id="help-dialog" aria-labelledby="help-title">
+      <div class="help-heading">
+        <h2 id="help-title"></h2>
+        <button id="help-close" class="text-button" aria-label="关闭说明">
+          关闭 ×
+        </button>
+      </div>
+      <div id="help-content"></div>
+    </dialog>
+  </body>
+</html>

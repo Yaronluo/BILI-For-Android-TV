@@ -1,0 +1,7 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BILI 问题报告</title><style>
+body{font:16px system-ui;background:#111827;color:#edf2f7;max-width:1100px;margin:auto;padding:24px}button,input{font:inherit;padding:10px;border-radius:8px;margin:5px}button{cursor:pointer;background:#f48bb2;color:#111827;border:0}input{max-width:90%}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#1e293b;padding:18px;border-radius:12px}li{margin:12px 0}#status{color:#f7b3cc}small{color:#aebbcf}details{margin:12px 0}
+</style><h1>BILI 问题报告</h1><p>输入管理员凭证查看报告。凭证只保存在本页内存中。</p>
+<form id="login"><input id="token" type="password" autocomplete="off" placeholder="管理员凭证" aria-label="管理员凭证"><button>登录 / 刷新</button></form>
+<button id="logout">退出</button><p id="status" role="status"></p>
+<label>查找报告编号 <input id="find" placeholder="完整报告编号或部分编号"></label><ul id="list"></ul><section id="report"></section><script src="/admin.js"></script></html>

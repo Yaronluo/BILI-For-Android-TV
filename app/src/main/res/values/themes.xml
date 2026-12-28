@@ -1,0 +1,12 @@
+<resources>
+    <style name="Theme.Bili" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:windowActionModeOverlay">true</item>
+        <item name="android:windowBackground">#070A12</item>
+        <item name="android:colorAccent">#FB7299</item>
+        <item name="android:navigationBarColor">#070A12</item>
+        <item name="android:statusBarColor">#070A12</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+</resources>
+

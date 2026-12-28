@@ -1,0 +1,34 @@
+name: 功能建议
+description: 提出新功能想法或体验改进建议
+title: "[Feature] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        欢迎提出建议！请尽量说明使用场景与期望体验，避免提交需要绕过官方权限或破坏官方服务的内容。
+  - type: textarea
+    id: problem
+    attributes:
+      label: 使用场景与想解决的问题
+      description: 当前在什么场景下不方便？希望改进什么？
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 期望的方案或体验
+      description: 可以描述遥控器操作路径、界面布局或播放行为。
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: 备选方案或参考
+      description: 其他应用的做法、相关截图或链接（可选）。
+  - type: checkboxes
+    id: compliance
+    attributes:
+      label: 合规确认
+      options:
+        - label: 该建议不涉及付费、破解、下载或越权访问功能
+          required: true
