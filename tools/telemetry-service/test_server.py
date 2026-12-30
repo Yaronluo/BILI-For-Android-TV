@@ -55,12 +55,54 @@ class Tests(unittest.TestCase):
         evidence=dict(build='a'*40+'-'+'b'*16,previousState=3,renderer='audio',video='hevc',audio='aac',timeout=3,live=False,recovery='resumed')
         self.ingest([event('playback_error',evidence=evidence)])
         restored=Store(self.store.path,b'test salt')
-        self.assertEqual(restored.report(self.query)['playbackErrors'][0]['evidence'], evidence)
+        report=restored.report(self.query)
+        self.assertEqual(report['playbackErrors'][0]['evidence'], evidence)
+        self.assertEqual(report['summary']['playbackErrorCount'], 0)
+        self.assertEqual(report['summary']['playbackErrorInstalls'], 0)
+        self.assertEqual(report['summary']['playbackRecoveredCount'], 1)
+        self.assertEqual(report['playbackErrorGroups'][0]['count'], 0)
+        self.assertEqual(report['playbackErrorGroups'][0]['resumedCount'], 1)
+        self.assertIsNone(report['playbackErrorGroups'][0]['issue'])
         with restored.connect() as db:
             self.assertEqual(len(db.execute('PRAGMA table_info(playback_errors)').fetchall()),22)
         for invalid in (dict(evidence,url='secret'),dict(evidence,build='secret'),dict(evidence,video='secret'),
                 dict(evidence,recovery='failed'),dict(evidence,previousState=True),dict(evidence,live=1)):
             with self.assertRaises(ValueError): self.ingest([event('playback_error',evidence=invalid)])
+
+    def test_resumed_errors_never_trigger_recurrence_or_crowd_out_terminal_samples(self):
+        from governance import update_issue
+        base_evidence=dict(build='a'*40+'-'+'b'*16,previousState=2,renderer='unknown',video='avc',audio='aac',timeout=0,live=False)
+        resumed=dict(base_evidence,recovery='resumed')
+        terminal=dict(base_evidence,recovery='unconfirmed')
+        # Seed a real terminal error and mark its issue resolved in 1.1.
+        self.ingest([event('playback_error',version='1.0',evidence=terminal)])
+        case=self.store.report(self.query)['playbackErrorGroups'][0]['issue']
+        body={k:case[k] for k in ('key','revision','status','category','priority','note','fix_version')}
+        body.update(status='resolved',fix_version='1.1',note='已修复')
+        with self.store.connect() as db:
+            update_issue(db,body,'test-admin')
+        # Repeated resumed events on 1.1+ must NOT reopen the resolved issue or inflate effective counts.
+        self.ingest([event('playback_error',version='1.2',evidence=resumed) for _ in range(10)])
+        after_resumed=self.store.report(self.query)
+        self.assertEqual(after_resumed['summary']['playbackErrorCount'],1)
+        self.assertEqual(after_resumed['summary']['playbackRecoveredCount'],10)
+        self.assertEqual(after_resumed['playbackErrorGroups'][0]['issue']['status'],'resolved')
+        # Resumed samples are capped separately and cannot crowd out up to 5 terminal samples.
+        self.ingest([event('playback_error',version='1.2',evidence=terminal) for _ in range(4)])
+        after_terminal=self.store.report(self.query)
+        self.assertEqual(after_terminal['summary']['playbackErrorCount'],5)
+        self.assertEqual(after_terminal['summary']['playbackRecoveredCount'],10)
+        self.assertEqual(after_terminal['playbackErrorGroups'][0]['issue']['status'],'pending')
+        self.assertTrue(any('疑似复发' in h['change'] for h in after_terminal['playbackErrorGroups'][0]['issue']['history']))
+        terminal_samples=[e for e in after_terminal['playbackErrors'] if e['evidence'].get('recovery')!='resumed']
+        resumed_samples=[e for e in after_terminal['playbackErrors'] if e['evidence'].get('recovery')=='resumed']
+        self.assertEqual(len(terminal_samples),5)
+        self.assertEqual(len(resumed_samples),2)
+        # Rebuilding error_resumed_counts from legacy DB preserves resumed exclusion.
+        with self.store.connect() as db:
+            db.execute('DELETE FROM error_resumed_counts')
+        reopened=Store(self.store.path,b'test salt')
+        self.assertEqual(reopened.report(self.query)['summary']['playbackRecoveredCount'],2)
 
     def test_legacy_fingerprints_counts_and_issue_notes_are_preserved(self):
         self.ingest([event('playback_error')])

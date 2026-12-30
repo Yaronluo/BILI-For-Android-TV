@@ -244,6 +244,11 @@ class Store:
             db.execute('''INSERT OR IGNORE INTO error_counts
                 SELECT day,id,version,android,brand,model,channel,environment,fingerprint,code,category,exception,count(*),max(occurred_at)
                 FROM playback_errors GROUP BY day,id,version,android,brand,model,channel,environment,fingerprint''')
+            db.execute('''INSERT OR IGNORE INTO error_resumed_counts
+                SELECT p.day,p.id,p.version,p.android,p.brand,p.model,p.channel,p.environment,p.fingerprint,p.code,p.category,p.exception,count(*),max(p.occurred_at)
+                FROM playback_errors p JOIN playback_error_evidence e ON e.id=p.id AND e.event=p.event
+                WHERE e.evidence LIKE '%"recovery": "resumed"%' OR e.evidence LIKE '%"recovery":"resumed"%'
+                GROUP BY p.day,p.id,p.version,p.android,p.brand,p.model,p.channel,p.environment,p.fingerprint''')
 
     def migrate_dimensions(self, db):
         db.execute('BEGIN IMMEDIATE')
@@ -385,17 +390,36 @@ class Store:
                     fingerprint = playback_fingerprint(e)
                     db.execute('INSERT OR IGNORE INTO error_group_metadata VALUES (?,?,2)', (fingerprint,e['httpStatus']))
                     occurred = datetime.fromtimestamp(e['occurredAt']/1000,UTC).isoformat()
+                    is_resumed = e.get('evidence', {}).get('recovery') == 'resumed'
                     db.execute('''INSERT INTO error_counts VALUES (?,?,?,?,?,?,?,?,?,?,?,?,1,?)
                         ON CONFLICT DO UPDATE SET count=count+1,last_seen=max(last_seen,excluded.last_seen)''',
                         dims+(fingerprint,e['code'],e['category'],e['exception'],occurred))
-                    key=e['channel']+':'+fingerprint
-                    case=issue(db,key,e['channel'])
-                    if case['status']=='resolved' and case['fix_version'] and version_at_least(e['version'],case['fix_version']):
-                        db.execute("UPDATE issues SET status='pending',updated=?,revision=revision+1 WHERE key=?",(datetime.now(UTC).isoformat(),key))
-                        db.execute('INSERT INTO issue_history VALUES (?,?,?,?)',(key,datetime.now(UTC).isoformat(),'system','疑似复发：修复版本或更新版本再次上报'))
-                    if db.execute('SELECT count(*) FROM playback_errors WHERE id=? AND channel=? AND day=? AND fingerprint=?',
-                        (identity,e['channel'],e['day'],fingerprint)).fetchone()[0] >= 5:
-                        continue
+                    if is_resumed:
+                        db.execute('''INSERT INTO error_resumed_counts VALUES (?,?,?,?,?,?,?,?,?,?,?,?,1,?)
+                            ON CONFLICT DO UPDATE SET count=count+1,last_seen=max(last_seen,excluded.last_seen)''',
+                            dims+(fingerprint,e['code'],e['category'],e['exception'],occurred))
+                    else:
+                        key=e['channel']+':'+fingerprint
+                        case=issue(db,key,e['channel'])
+                        if case['status']=='resolved' and case['fix_version'] and version_at_least(e['version'],case['fix_version']):
+                            db.execute("UPDATE issues SET status='pending',updated=?,revision=revision+1 WHERE key=?",(datetime.now(UTC).isoformat(),key))
+                            db.execute('INSERT INTO issue_history VALUES (?,?,?,?)',(key,datetime.now(UTC).isoformat(),'system','疑似复发：修复版本或更新版本再次上报'))
+                    if is_resumed:
+                        resumed_samples = db.execute('''SELECT count(*) FROM playback_errors p
+                            JOIN playback_error_evidence ev ON ev.id=p.id AND ev.event=p.event
+                            WHERE p.id=? AND p.channel=? AND p.day=? AND p.fingerprint=?
+                            AND (ev.evidence LIKE '%"recovery": "resumed"%' OR ev.evidence LIKE '%"recovery":"resumed"%')''',
+                            (identity,e['channel'],e['day'],fingerprint)).fetchone()[0]
+                        if resumed_samples >= 2:
+                            continue
+                    else:
+                        effective_samples = db.execute('''SELECT count(*) FROM playback_errors p
+                            LEFT JOIN playback_error_evidence ev ON ev.id=p.id AND ev.event=p.event
+                            WHERE p.id=? AND p.channel=? AND p.day=? AND p.fingerprint=?
+                            AND (ev.evidence IS NULL OR (ev.evidence NOT LIKE '%"recovery": "resumed"%' AND ev.evidence NOT LIKE '%"recovery":"resumed"%'))''',
+                            (identity,e['channel'],e['day'],fingerprint)).fetchone()[0]
+                        if effective_samples >= 5:
+                            continue
                     db.execute('''INSERT INTO playback_errors VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
                         (e['id'],identity,e['day'],e['version'],e['android'],e['brand'],e['model'],e['channel'],e['environment'],
                          datetime.fromtimestamp(e['occurredAt']/1000,UTC).isoformat(),datetime.now(UTC).isoformat(),
@@ -449,6 +473,7 @@ class Store:
             for table in ('daily', 'crashes', 'receipts', 'playback_errors'):
                 db.execute(f'DELETE FROM {table} WHERE day<?', (cutoff,))
             db.execute('DELETE FROM error_counts WHERE day<?',(cutoff,))
+            db.execute('DELETE FROM error_resumed_counts WHERE day<?',(cutoff,))
             db.execute('''DELETE FROM playback_error_evidence WHERE NOT EXISTS (
                 SELECT 1 FROM playback_errors p WHERE p.id=playback_error_evidence.id AND p.event=playback_error_evidence.event)''')
             db.execute('DELETE FROM error_group_metadata WHERE fingerprint NOT IN (SELECT fingerprint FROM error_counts)')
@@ -523,23 +548,59 @@ class Store:
             crashes = rows(f'''SELECT exception,fingerprint,version,brand,model,sum(count) count,count(DISTINCT id) installs
                 FROM crashes WHERE {where} AND day BETWEEN ? AND ? GROUP BY exception,fingerprint,version,brand,model ORDER BY count DESC LIMIT 50''', args + [start.isoformat(), end.isoformat()])
             error_where = f'FROM playback_errors WHERE {where} AND day BETWEEN ? AND ?'
-            counts_where=f'FROM error_counts WHERE {where} AND day BETWEEN ? AND ?'
-            error_totals = rows(f'SELECT coalesce(sum(count),0) count,count(DISTINCT id) installs {counts_where}',period_args)[0]
-            summary.update(playbackErrorCount=error_totals['count'],playbackErrorInstalls=error_totals['installs'])
+            effective_cte = f'''WITH scoped_errors AS (SELECT * FROM error_counts WHERE {where} AND day BETWEEN ? AND ?),
+                scoped_resumed AS (SELECT * FROM error_resumed_counts WHERE {where} AND day BETWEEN ? AND ?),
+                effective AS (
+                    SELECT c.id,c.fingerprint,c.code,c.category,c.exception,c.last_seen,
+                        max(0, c.count - coalesce(r.count, 0)) effective_count,
+                        coalesce(r.count, 0) resumed_count
+                    FROM scoped_errors c
+                    LEFT JOIN scoped_resumed r
+                        ON r.day=c.day AND r.id=c.id AND r.version=c.version AND r.android=c.android
+                        AND r.brand=c.brand AND r.model=c.model AND r.channel=c.channel
+                        AND r.environment=c.environment AND r.fingerprint=c.fingerprint
+                )'''
+            error_totals = rows(f'''{effective_cte}
+                SELECT coalesce(sum(effective_count),0) count,
+                    count(DISTINCT CASE WHEN effective_count>0 THEN id END) installs,
+                    coalesce(sum(resumed_count),0) recovered
+                FROM effective''', period_args + period_args)[0]
+            summary.update(playbackErrorCount=error_totals['count'],playbackErrorInstalls=error_totals['installs'],
+                           playbackRecoveredCount=error_totals['recovered'])
             playback_errors = rows(f'''SELECT event,occurred_at,received_at,playback_id,code,category,exception,frames,
                 http_status,elapsed_ms,state,play_when_ready,first_frame,fingerprint,version,android,brand,model,environment,
                 coalesce((SELECT evidence FROM playback_error_evidence e WHERE e.id=playback_errors.id AND e.event=playback_errors.event),'{{}}') evidence
-                {error_where} ORDER BY occurred_at DESC,received_at DESC,event DESC LIMIT 100''',period_args)
+                {error_where}
+                ORDER BY CASE WHEN coalesce((SELECT evidence FROM playback_error_evidence e WHERE e.id=playback_errors.id AND e.event=playback_errors.event),'{{}}') LIKE '%"recovery": "resumed"%'
+                    OR coalesce((SELECT evidence FROM playback_error_evidence e WHERE e.id=playback_errors.id AND e.event=playback_errors.event),'{{}}') LIKE '%"recovery":"resumed"%'
+                    THEN 1 ELSE 0 END ASC,
+                    occurred_at DESC,received_at DESC,event DESC LIMIT 100''',period_args)
             for error in playback_errors:
                 error['frames'] = json.loads(error['frames'])
                 error['evidence'] = json.loads(error['evidence'])
-            error_groups = rows(f'''SELECT code,category,exception,fingerprint,sum(count) count,count(DISTINCT id) installs,
-                max(last_seen) last_seen {counts_where} GROUP BY code,category,exception,fingerprint ORDER BY count DESC,last_seen DESC LIMIT 30''',period_args)
+            error_groups = rows(f'''{effective_cte}
+                SELECT code,category,exception,fingerprint,
+                    sum(effective_count) count,
+                    count(DISTINCT CASE WHEN effective_count>0 THEN id END) installs,
+                    sum(resumed_count) resumedCount,
+                    max(last_seen) last_seen
+                FROM effective
+                GROUP BY code,category,exception,fingerprint
+                ORDER BY count DESC,resumedCount DESC,last_seen DESC LIMIT 30''',period_args + period_args)
             for group in error_groups:
                 meta = db.execute('SELECT http_status,version FROM error_group_metadata WHERE fingerprint=?', (group['fingerprint'],)).fetchone()
                 group['httpStatus'] = meta[0] if meta else 0
                 group['fingerprintVersion'] = meta[1] if meta else 1
-                group['issue']=issue(db,channel+':'+group['fingerprint'],channel)
+                if group['count'] > 0:
+                    group['issue']=issue(db,channel+':'+group['fingerprint'],channel)
+                else:
+                    existing_issue = db.execute('SELECT * FROM issues WHERE key=?', (channel+':'+group['fingerprint'],)).fetchone()
+                    if existing_issue:
+                        row = dict(existing_issue)
+                        row['history'] = [dict(r) for r in db.execute('SELECT at,actor,change FROM issue_history WHERE issue=? ORDER BY rowid DESC LIMIT 30', (row['key'],))]
+                        group['issue'] = row
+                    else:
+                        group['issue'] = None
             for group in crashes:
                 group['issue']=issue(db,channel+':crash:'+group['fingerprint'],channel,'crash')
             # Cohorts match filters at first day; return activity is deliberately independent of later app version.

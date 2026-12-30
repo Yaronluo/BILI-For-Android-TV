@@ -49,6 +49,9 @@ def initialize(db):
         CREATE TABLE IF NOT EXISTS error_counts (day TEXT,id TEXT,version TEXT,android INTEGER,brand TEXT,model TEXT,
             channel TEXT,environment TEXT,fingerprint TEXT,code INTEGER,category TEXT,exception TEXT,
             count INTEGER,last_seen TEXT,PRIMARY KEY(day,id,version,android,brand,model,channel,environment,fingerprint));
+        CREATE TABLE IF NOT EXISTS error_resumed_counts (day TEXT,id TEXT,version TEXT,android INTEGER,brand TEXT,model TEXT,
+            channel TEXT,environment TEXT,fingerprint TEXT,code INTEGER,category TEXT,exception TEXT,
+            count INTEGER,last_seen TEXT,PRIMARY KEY(day,id,version,android,brand,model,channel,environment,fingerprint));
     ''')
 
 

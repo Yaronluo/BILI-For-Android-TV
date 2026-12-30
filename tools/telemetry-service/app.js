@@ -55,13 +55,13 @@ const helpCopy = {
   ],
   "quality": [
     "播放质量",
-    "看已统计的播放次数、其中多少次出过错误，以及平均要等多久才出现画面。",
-    "一次播放遇到错误后仍可能恢复，不能把“出过错”直接理解为“播放失败”。下方能展开播放错误详情；完整日志在“问题报告”里。"
+    "看已统计的播放次数、其中多少次发生终态播放失败，以及平均要等多久才出现画面。",
+    "新版仅把自动恢复放弃、真正弹出错误页的终态失败算作播放错误；旧版自动恢复成功的瞬态记录默认过滤，不计入有效错误与疑似复发。"
   ],
   "playbackErrors": [
     "播放错误记录",
-    "每条记录是播放器报告的一次错误，展开可看错误码、发生时间、设备和错误发生的代码位置。",
-    "上方出错比例按播放次数计算；这里按错误记录计数。同一播放可能有多种错误，重复错误也会限频，因此两个数字不必相同。",
+    "每条记录是一次影响播放的终态失败（含旧版未确认恢复的记录），展开可看错误码、发生时间、设备和代码位置。",
+    "已自动恢复的旧版瞬态记录默认隐藏，不计入有效错误总数，也不会把已解决的问题重新标为疑似复发；如需核对历史波动，可勾选“显示已自动恢复”。",
     "显示最近100条，左侧最多30类。分类和搜索只查这些记录；完整的前后操作日志仍需用户在软件中确认上传。"
   ],
   "audience": [
@@ -127,8 +127,8 @@ const helpCopy = {
   ],
   "failures": [
     "播放出错比例",
-    "已统计的播放中，出现过播放器错误的次数占多少。同一次播放即使报错多次，也只算一次出错。",
-    "例如统计了10次播放，其中2次出过错误，就显示20%。有些错误会恢复，所以这不是最终播放失败比例。"
+    "已统计的播放中，最终播放失败并弹出错误提示的比例。自动恢复成功（如直播追帧、切换备用线路或降画质恢复）不再计入失败。",
+    "历史旧版数据可能包含中途遇错但最终恢复的记录；同一播放即使失败多次也只算一次。"
   ],
   "firstFrame": [
     "平均等待画面时间",
@@ -795,33 +795,53 @@ function errorHint(r) {
 }
 function renderPlaybackErrors() {
   const rows = data.playbackErrors || [], category = $("error-category").value,
-    search = $("error-search").value.trim().toLowerCase();
-  if (!(data.playbackErrorGroups || []).some(r => r.fingerprint === selectedErrorFingerprint)) selectedErrorFingerprint = "";
+    search = $("error-search").value.trim().toLowerCase(),
+    includeRecovered = Boolean($("error-include-recovered")?.checked);
+  const visibleGroups = (data.playbackErrorGroups || []).filter(r => includeRecovered || r.count > 0);
+  if (!visibleGroups.some(r => r.fingerprint === selectedErrorFingerprint)) selectedErrorFingerprint = "";
   const state=$('issue-state-filter')?.value||'';
-  const matches = r => (!state||(data.playbackErrorGroups||[]).find(g=>g.fingerprint===r.fingerprint)?.issue?.status===state)&&(!category || r.category === category) && (!selectedErrorFingerprint || r.fingerprint === selectedErrorFingerprint) &&
+  const matches = r => (includeRecovered || r.evidence?.recovery !== "resumed") &&
+    (!state||(data.playbackErrorGroups||[]).find(g=>g.fingerprint===r.fingerprint)?.issue?.status===state)&&(!category || r.category === category) && (!selectedErrorFingerprint || r.fingerprint === selectedErrorFingerprint) &&
     [r.code, r.http_status, r.exception, r.fingerprint, r.version, r.brand, r.model, r.evidence?.build, r.evidence?.recovery, ...(r.frames || [])].join(" ").toLowerCase().includes(search);
-  const visible = rows.filter(matches), total = data.summary.playbackErrorCount || 0;
-  $("playback-error-count").textContent = `收到 ${fmt(total)} 条错误，涉及 ${fmt(data.summary.playbackErrorInstalls)} 台设备 · 最近 ${rows.length} 条中匹配 ${visible.length} 条`;
+  const visible = rows.filter(matches).sort((a, b) => String(b.occurred_at || "").localeCompare(String(a.occurred_at || ""))),
+    total = data.summary.playbackErrorCount || 0,
+    recovered = data.summary.playbackRecoveredCount || 0,
+    recoveredNote = recovered ? `（另有 ${fmt(recovered)} 条已自动恢复记录${includeRecovered ? "已显示" : "已过滤"}）` : "";
+  $("playback-error-count").textContent = `有效错误 ${fmt(total)} 条，涉及 ${fmt(data.summary.playbackErrorInstalls)} 台设备${recoveredNote} · 最近 ${rows.length} 条中匹配 ${visible.length} 条`;
   const groups = $("playback-error-groups"); groups.replaceChildren();
-  for (const r of (data.playbackErrorGroups || []).filter(r => (!state||r.issue?.status===state)&&(!category || r.category === category))) {
+  for (const r of visibleGroups.filter(r => (!state||r.issue?.status===state)&&(!category || r.category === category))) {
     const b = el("button", undefined, "error-group");
-    b.append(el("strong", `${errorCategories[r.category]} · ${r.code}${r.httpStatus ? ' · HTTP '+r.httpStatus : ''}`), el("span", `${fmt(r.count)} 次 / ${fmt(r.installs)} 台 · ${stateLabels[r.issue?.status]||'待处理'}`), el("small", `${r.exception}${r.fingerprintVersion === 1 ? (r.code === 2004 ? ' · 旧归类，可能合并不同HTTP状态' : ' · 旧归类（旧指纹规则）') : ''}`));
+    const statusText = r.issue ? ` · ${stateLabels[r.issue.status] || '待处理'}` : "";
+    const countText = r.count > 0
+      ? `${fmt(r.count)} 次 / ${fmt(r.installs)} 台${r.resumedCount ? ` · 已恢复 ${fmt(r.resumedCount)}` : ""}${statusText}`
+      : `仅自动恢复 ${fmt(r.resumedCount || 0)} 次${statusText}`;
+    b.append(el("strong", `${errorCategories[r.category]} · ${r.code}${r.httpStatus ? ' · HTTP '+r.httpStatus : ''}`), el("span", countText), el("small", `${r.exception}${r.fingerprintVersion === 1 ? (r.code === 2004 ? ' · 旧归类，可能合并不同HTTP状态' : ' · 旧归类（旧指纹规则）') : ''}`));
     b.setAttribute("aria-pressed", String(selectedErrorFingerprint === r.fingerprint));
     b.title = selectedErrorFingerprint === r.fingerprint ? "再次点击清除此归类筛选" : "查看此类错误的最近记录";
     b.onclick = () => { selectedErrorFingerprint = selectedErrorFingerprint === r.fingerprint ? "" : r.fingerprint; renderPlaybackErrors(); };
     groups.append(b);
   }
-  if (!groups.children.length) groups.append(el("p", "暂无错误归类", "muted"));
+  if (!groups.children.length) groups.append(el("p", "暂无有效错误归类", "muted"));
   const root = $("playback-errors"), opened = new Set([...root.querySelectorAll("details[open]")].map(n => n.dataset.event));
   root.replaceChildren();
   for (const r of visible) {
     const detail = el("details", undefined, "playback-error"), summary = el("summary"), title = el("div");
     detail.dataset.event = r.event; detail.open = opened.has(r.event);
-    title.append(el("strong", errorTitle(r)), el("span", r.exception));
+    const recoveredTag = r.evidence?.recovery === "resumed" ? " · 已自动恢复" : "";
+    title.append(el("strong", errorTitle(r) + recoveredTag), el("span", r.exception));
     const meta = el("div", undefined, "error-meta");
     meta.append(el("time", timeLabel(r.occurred_at)), el("span", `${r.version} · ${r.brand} ${r.model}`));
     summary.append(title, meta); detail.append(summary);
     const body = el("div", undefined, "error-body"), facts = el("dl", undefined, "error-facts");
+    const hasEvidence = Boolean(r.evidence?.build);
+    const timeoutLabel = !hasEvidence
+      ? "旧版未提供"
+      : ({ 0: "无（非超时）", 1: "释放播放器", 2: "设置前台模式", 3: "解绑表面" }[r.evidence.timeout] || "其他超时");
+    const recoveryLabel = !hasEvidence
+      ? "旧版未提供（无法区分是否自动恢复）"
+      : r.evidence.recovery === "resumed"
+        ? "已自动恢复（旧版瞬态记录，不计入有效错误与复发）"
+        : "终态播放失败 / 未确认恢复";
     for (const [label, value] of [
       ["发生时间（UTC）", r.occurred_at], ["服务器接收", timeLabel(r.received_at)],
       ["运行环境", `${environmentNames[r.environment] || "未知"} · Android API ${r.android}`],
@@ -829,10 +849,10 @@ function renderPlaybackErrors() {
       ["播放器状态", `${["未知", "空闲", "缓冲", "就绪", "结束"][r.state] || "未知"} · ${r.play_when_ready ? "请求播放" : "未请求播放"}`],
       ["播放记录编号", r.playback_id],
       ["构建标识", r.evidence?.build || "旧版未提供"],
-      ["错误前状态", ["未知", "空闲", "缓冲", "就绪", "结束"][r.evidence?.previousState] || "旧版未提供"],
-      ["轨道与格式", r.evidence?.build ? `${r.evidence.live ? '直播' : '点播'} · ${r.evidence.renderer} · 视频 ${r.evidence.video} / 音频 ${r.evidence.audio}` : "旧版未提供"],
-      ["超时操作", ["未知", "释放播放器", "设置前台模式", "解绑表面", "未知"][r.evidence?.timeout] || "旧版未提供"],
-      ["恢复观察", r.evidence?.recovery === "resumed" ? "遇错后观察到继续播放至少1秒（含切换实例或重试）" : "未确认恢复；不代表最终播放失败"],
+      ["错误前状态", hasEvidence ? (["未知", "空闲", "缓冲", "就绪", "结束"][r.evidence.previousState] || "未知") : "旧版未提供"],
+      ["轨道与格式", hasEvidence ? `${r.evidence.live ? '直播' : '点播'} · ${r.evidence.renderer} · 视频 ${r.evidence.video} / 音频 ${r.evidence.audio}` : "旧版未提供"],
+      ["超时操作", timeoutLabel],
+      ["恢复观察", recoveryLabel],
     ]) facts.append(el("dt", label), el("dd", value));
     body.append(el("p", errorHint(r), "error-hint"), facts, el("h3", "精简调用栈"),
       el("pre", r.frames.length ? r.frames.join("\n") : "未获得可用的技术调用栈"), el("p", "完整日志需在软件中确认上传；可用播放记录编号查找对应日志。", "muted"));
@@ -840,7 +860,7 @@ function renderPlaybackErrors() {
     if(group?.issue) body.append(errorWorkflow(group.issue));
     detail.append(body); root.append(detail);
   }
-  if (!visible.length) root.append(el("div", rows.length ? "没有匹配的错误，可清空搜索或切换分类。" : "暂无播放错误记录。新版 App 遇到播放错误后会自动上报。", "empty-cell"));
+  if (!visible.length) root.append(el("div", rows.length ? "没有匹配的有效错误，可清空搜索、切换分类或勾选“显示已自动恢复”。" : "暂无播放错误记录。新版 App 仅在自动恢复失败并影响播放时上报。", "empty-cell"));
 }
 function renderReceiving() {
   const m = data.meta,
@@ -1057,7 +1077,7 @@ async function exportData() {
       if (page === "quality")
         rows = [
           ["类型", "发生时间", "错误码", "HTTP状态", "异常原因", "相同问题编号", "软件版本", "品牌", "型号", "记录次数", "涉及设备数", "播放记录编号", "精简调用栈", "构建标识", "恢复观察"],
-          ...(data.playbackErrors || []).map(r => ["播放错误", r.occurred_at, r.code, r.http_status || "", r.exception, r.fingerprint, r.version, r.brand, r.model, 1, "", r.playback_id, r.frames.join("\n"), r.evidence?.build || "", r.evidence?.recovery || "unconfirmed"]),
+          ...(data.playbackErrors || []).filter(r => $("error-include-recovered")?.checked || r.evidence?.recovery !== "resumed").map(r => ["播放错误", r.occurred_at, r.code, r.http_status || "", r.exception, r.fingerprint, r.version, r.brand, r.model, 1, "", r.playback_id, r.frames.join("\n"), r.evidence?.build || "", r.evidence?.build ? (r.evidence.recovery || "unconfirmed") : "legacy"]),
           ...data.crashes.map((r) => [
             "应用崩溃", "", "", "", r.exception,
             r.fingerprint,
@@ -1583,7 +1603,8 @@ $("crash-search").oninput = () => {
 };
 $("error-search").oninput = () => { if (data) renderPlaybackErrors(); };
 $("error-category").onchange = () => { selectedErrorFingerprint = ""; if (data) renderPlaybackErrors(); };
-$("error-reset").onclick = () => { selectedErrorFingerprint = ""; $("error-search").value = ""; $("error-category").value = ""; if (data) renderPlaybackErrors(); };
+$("error-include-recovered").onchange = () => { selectedErrorFingerprint = ""; if (data) renderPlaybackErrors(); };
+$("error-reset").onclick = () => { selectedErrorFingerprint = ""; $("error-search").value = ""; $("error-category").value = ""; $("error-include-recovered").checked = false; if (data) renderPlaybackErrors(); };
 $("receipt-search").oninput = () => {
   if (data) renderReceiving();
 };
