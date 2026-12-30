@@ -294,6 +294,9 @@ object BiliApiClient {
         val videoRoutes: List<PlaybackVideoRoute> = emptyList(),
         /** Last-resort progressive MP4 source used when DASH routes keep returning HTTP 403/5xx. */
         val compatibilityFallback: Boolean = false,
+        /** Stable byte-stream identity used to verify silent mid-playback URL refreshes. */
+        val videoTrackSignature: String? = null,
+        val audioTrackSignature: String? = null,
     )
 
     data class LiveRoomPage(
@@ -2298,6 +2301,8 @@ object BiliApiClient {
                     deviceQualityFallback = representationSupported != null &&
                         serverSelectedQualityId != null &&
                         actualQualityId != serverSelectedQualityId,
+                    videoTrackSignature = trackSignature(selectedVideo),
+                    audioTrackSignature = trackSignature(selectedAudio),
                 )
             }
         }
@@ -2338,6 +2343,7 @@ object BiliApiClient {
             realVip = realVip,
             requestedQualityId = requestedQuality.coerceAtMost(if (compatibility) COMPATIBILITY_QUALITY_ID else Int.MAX_VALUE),
             compatibilityFallback = compatibility,
+            videoTrackSignature = "durl:$actualQualityId:${durl.optLong("size").coerceAtLeast(0L)}",
         )
 
         }

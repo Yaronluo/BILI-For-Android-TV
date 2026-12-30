@@ -79,6 +79,7 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
@@ -145,6 +146,10 @@ private const val RESUME_PROMPT_DURATION_MS = 4_000L
 private const val PREVIEW_RESULT_HOLD_MS = 1_500L
 private const val PLAYBACK_STALL_OBSERVATION_MS = 10_000L
 private const val PLAYBACK_STALL_BUFFER_PROGRESS_MS = 5_000L
+private const val VOD_MEDIA_CONNECT_TIMEOUT_SECONDS = 6L
+private const val VOD_MEDIA_READ_TIMEOUT_SECONDS = 8L
+private const val LIVE_MEDIA_CONNECT_TIMEOUT_SECONDS = 8L
+private const val LIVE_MEDIA_READ_TIMEOUT_SECONDS = 12L
 private const val COMPATIBILITY_ROUTE_LOOKUP_MS = 8_000L
 // A recovery budget is only meant to bound a burst of failures. After this much continuous
 // playback the earlier failure is history, so a later independent failure must get a fresh
@@ -1592,6 +1597,37 @@ internal fun ResolvedPlayerScreen(
 
     // Recomposition may create this idle instance before disposing the previous player.
     // Loading/decoder startup belongs to DisposableEffect, after the old effect releases it.
+    val trackSession = remember(video.id, activeSource.url, activeSource.audioUrl, playerRecoveryRevision) {
+        if (video.liveRoomId > 0L) {
+            null
+        } else {
+            val refreshTarget = activeSource
+            ResilientMediaTrackSession(
+                initialSource = refreshTarget,
+                initialResolvedAtElapsedMs = sourceResolvedAtElapsedMs,
+                refreshSource = {
+                    if (refreshTarget.compatibilityFallback) {
+                        BiliApiClient.compatibilityPlaySource(
+                            video = video,
+                            cookie = requestCookie,
+                            requestedQuality = refreshTarget.quality.id,
+                        )
+                    } else {
+                        BiliApiClient.playSource(
+                            video = video,
+                            cookie = requestCookie,
+                            requestedQuality = refreshTarget.quality.id,
+                            requestedCodec = refreshTarget.videoCodec,
+                            requestedAudioTrackMode = preferredAudioTrackMode,
+                            representationSupported = deviceCapabilities::supports,
+                        )
+                    }
+                },
+                refreshScope = scope,
+            )
+        }
+    }
+
     val player = remember(video.id, activeSource.url, activeSource.audioUrl, playerRecoveryRevision) {
         DiagnosticLogger.event(
             category = "player",
@@ -1611,11 +1647,26 @@ internal fun ResolvedPlayerScreen(
                 )
         val mediaOrigin = com.bili.tv.diagnostics.DiagnosticTrace.fields()
         var diagnosticEngineId = 0
-        val mediaClient = BiliHttpClient.client.newBuilder().eventListenerFactory { call ->
-            com.bili.tv.diagnostics.DiagnosticNetworkListener(com.bili.tv.diagnostics.DiagnosticRequestContext(
-                mediaOrigin + mapOf("requestId" to com.bili.tv.diagnostics.DiagnosticTrace.id(),
-                    "engineId" to diagnosticEngineId, "videoId" to video.id, "endpoint" to "media", "method" to call.request().method)))
-        }.build()
+        val isLive = video.liveRoomId > 0L
+        val mediaClient = BiliHttpClient.client.newBuilder()
+            .connectTimeout(
+                if (isLive) LIVE_MEDIA_CONNECT_TIMEOUT_SECONDS else VOD_MEDIA_CONNECT_TIMEOUT_SECONDS,
+                java.util.concurrent.TimeUnit.SECONDS,
+            )
+            .readTimeout(
+                if (isLive) LIVE_MEDIA_READ_TIMEOUT_SECONDS else VOD_MEDIA_READ_TIMEOUT_SECONDS,
+                java.util.concurrent.TimeUnit.SECONDS,
+            )
+            .writeTimeout(
+                if (isLive) LIVE_MEDIA_READ_TIMEOUT_SECONDS else VOD_MEDIA_READ_TIMEOUT_SECONDS,
+                java.util.concurrent.TimeUnit.SECONDS,
+            )
+            .eventListenerFactory { call ->
+                com.bili.tv.diagnostics.DiagnosticNetworkListener(com.bili.tv.diagnostics.DiagnosticRequestContext(
+                    mediaOrigin + mapOf("requestId" to com.bili.tv.diagnostics.DiagnosticTrace.id(),
+                        "engineId" to diagnosticEngineId, "videoId" to video.id, "endpoint" to "media", "method" to call.request().method)))
+            }
+            .build()
         val httpDataSource = OkHttpDataSource.Factory(mediaClient)
             .setUserAgent(
                 "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
@@ -1626,7 +1677,7 @@ internal fun ResolvedPlayerScreen(
                     put("Referer", BiliApiClient.playbackReferer(video))
                     put(
                         "Origin",
-                        if (video.liveRoomId > 0L) {
+                        if (isLive) {
                             "https://live.bilibili.com"
                         } else {
                             "https://www.bilibili.com"
@@ -1635,8 +1686,13 @@ internal fun ResolvedPlayerScreen(
                     if (requestCookie.isNotBlank()) put("Cookie", requestCookie)
                 },
             )
+        val upstreamDataSourceFactory: DataSource.Factory = if (trackSession != null) {
+            ResilientBiliMediaDataSource.Factory(httpDataSource, trackSession)
+        } else {
+            httpDataSource
+        }
         val mediaSourceFactory = DefaultMediaSourceFactory(context)
-            .setDataSourceFactory(DefaultDataSource.Factory(context, httpDataSource))
+            .setDataSourceFactory(DefaultDataSource.Factory(context, upstreamDataSourceFactory))
         if (video.liveRoomId <= 0L) {
             mediaSourceFactory.setLoadErrorHandlingPolicy(object : DefaultLoadErrorHandlingPolicy() {
                 override fun getRetryDelayMsFor(info: LoadErrorHandlingPolicy.LoadErrorInfo): Long =
@@ -1929,8 +1985,15 @@ internal fun ResolvedPlayerScreen(
                 if (failureKind == PlaybackFailureKind.NETWORK || failureKind == PlaybackFailureKind.SOURCE) {
                     if (networkRecoveryPending) return
                     val httpStatus = playbackHttpStatus(error)
-                    val failedUrls = if (failureKind == PlaybackFailureKind.SOURCE && activeSource.audioUrl == null)
-                        setOf(activeSource.url) else playbackFailureUrls(error, activeSource)
+                    val failedUrls = if (failureKind == PlaybackFailureKind.SOURCE && activeSource.audioUrl == null) {
+                        setOf(activeSource.url)
+                    } else {
+                        playbackFailureUrls(
+                            error = error,
+                            source = activeSource,
+                            resolveTrackPrimaryUrl = trackSession?.let { session -> session::primaryTrackUrlFor },
+                        )
+                    }
                     // A signed DASH track can be rejected by the CDN edge even when the same
                     // video's progressive compatibility URL works. Once this track has no backup
                     // left, refreshing the source only retries the same route set; skip the
@@ -2238,6 +2301,7 @@ internal fun ResolvedPlayerScreen(
             } finally {
                 // A reporting/persistence failure must not leave the old decoder or buffers alive.
                 networkRecoveryJob?.cancel()
+                trackSession?.close()
                 player.removeListener(listener)
                 performanceDiagnostics.snapshot("release")
                 player.removeAnalyticsListener(performanceDiagnostics)
@@ -2256,8 +2320,10 @@ internal fun ResolvedPlayerScreen(
             }
         }, restart = {
             DiagnosticLogger.event("player", "foreground_recreate", mapOf("videoId" to video.id))
-            if (errorMessage == null && playbackSourceNeedsRefresh(activeSource,
-                    sourceResolvedAtElapsedMs, SystemClock.elapsedRealtime(), System.currentTimeMillis())) {
+            val (freshSource, freshResolvedAt) = trackSession?.freshnessSnapshot()
+                ?: (activeSource to sourceResolvedAtElapsedMs)
+            if (errorMessage == null && playbackSourceNeedsRefresh(freshSource,
+                    freshResolvedAt, SystemClock.elapsedRealtime(), System.currentTimeMillis())) {
                 DiagnosticLogger.event("player", "foreground_source_refresh", mapOf("videoId" to video.id))
                 onRefreshPlaybackSource(resumePosition, resumePlayWhenReady)
             } else {
@@ -2269,6 +2335,7 @@ internal fun ResolvedPlayerScreen(
             onRestored = { lifecycleSession.restoreAfterSurfaceLoss() },
         )
         onDispose {
+            trackSession?.close()
             lifecycleSession.close()
             playerView.bindSurfaceCallbacks(onLoss = null, onRestored = null)
         }
@@ -2354,7 +2421,11 @@ internal fun ResolvedPlayerScreen(
                 }
 
                 val failedUrls = setOfNotNull(activeSource.url, activeSource.audioUrl)
-                val backup = activeSource.backupAfterFailure(failedUrls, failedPlaybackUrls)
+                val backup = activeSource.backupAfterFailure(
+                    failedNow = failedUrls,
+                    previouslyFailed = failedPlaybackUrls,
+                    preferDifferentHost = true,
+                )
                 val lowerQuality = decoderFallbackQuality(availableQualities, currentQuality.id)
                 val recoveryAction = playbackStallRecoveryAction(
                     recoveryCount = automaticStallRecoveryCount,

@@ -2,6 +2,7 @@ package com.bili.tv.data
 
 import com.bili.tv.model.VideoItem
 import java.util.Locale
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 import com.bili.tv.data.BiliApiClient.PlaybackDynamicRange
@@ -82,17 +83,49 @@ internal fun BiliApiClient.mediaObjects(value: Any?): List<JSONObject> = when (v
     else -> emptyList()
 }
 
-internal fun BiliApiClient.mediaUrls(media: JSONObject): List<String> = buildList {
-    media.optString("baseUrl", media.optString("base_url", media.optString("url")))
-        .takeIf(String::isNotBlank)
-        ?.let(::add)
-    val backups = media.optJSONArray("backupUrl") ?: media.optJSONArray("backup_url")
-    if (backups != null) {
-        for (index in 0 until backups.length()) {
-            backups.optString(index).takeIf(String::isNotBlank)?.let(::add)
-        }
+/**
+ * Ranks playback media URLs so official commercial UPOS CDNs are tried before third-party/other
+ * CDNs and PCDN/MCDN edge nodes (such as `*.mcdn.bilivideo.*`, `*.edge.mountaintoys.cn`,
+ * `*.szbdyd.com`, or `os=mcdn`). Deprioritized URLs stay at the tail as last-resort fallbacks.
+ */
+internal fun playbackMediaCdnTier(rawUrl: String): Int {
+    val parsed = rawUrl.toHttpUrlOrNull() ?: return 3
+    val host = parsed.host.lowercase(Locale.ROOT)
+    val osParam = parsed.queryParameter("os")?.lowercase(Locale.ROOT)
+    val isBiliVideoHost = host.endsWith(".bilivideo.com") || host.endsWith(".bilivideo.cn")
+    val isPcdnOrMcdn = osParam == "mcdn" ||
+        host.contains("mcdn") ||
+        host == "mountaintoys.cn" || host.endsWith(".mountaintoys.cn") ||
+        host == "szbdyd.com" || host.endsWith(".szbdyd.com") ||
+        (isBiliVideoHost && parsed.port !in listOf(80, 443))
+    return when {
+        isPcdnOrMcdn -> 2
+        isBiliVideoHost -> 0
+        else -> 1
     }
-}.distinct()
+}
+
+internal fun prioritizePlaybackUrls(urls: List<String>): List<String> =
+    urls.filter(String::isNotBlank)
+        .distinct()
+        .sortedBy(::playbackMediaCdnTier)
+
+internal fun BiliApiClient.mediaUrls(media: JSONObject): List<String> = prioritizePlaybackUrls(
+    buildList {
+        media.optString("baseUrl", media.optString("base_url", media.optString("url")))
+            .takeIf(String::isNotBlank)
+            ?.let(::add)
+        val backups = media.optJSONArray("backupUrl") ?: media.optJSONArray("backup_url")
+        if (backups != null) {
+            for (index in 0 until backups.length()) {
+                backups.optString(index).takeIf(String::isNotBlank)?.let(::add)
+            }
+        }
+    },
+)
+
+internal fun BiliApiClient.trackSignature(item: JSONObject): String =
+    "dash:${item.optInt("id")}:${item.optString("codecs").trim().lowercase(Locale.ROOT)}"
 
 internal fun BiliApiClient.parseRepresentationFrameRate(item: JSONObject): Float {
     val raw = item.optString("frameRate", item.optString("frame_rate")).trim()

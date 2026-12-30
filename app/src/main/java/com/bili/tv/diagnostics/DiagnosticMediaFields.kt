@@ -9,7 +9,7 @@ import java.util.Locale
 internal fun diagnosticCdnFamily(host: String): String = host.lowercase(Locale.ROOT).let {
     when {
         it.contains("mcdn") -> "mcdn"
-        it.endsWith("mountaintoys.cn") -> "edge"
+        it.endsWith("mountaintoys.cn") || it.endsWith("szbdyd.com") -> "edge"
         it.endsWith("bilivideo.com") || it.endsWith("bilivideo.cn") -> "upos"
         it.contains("akamaized") -> "akamai"
         it.isBlank() -> "none"

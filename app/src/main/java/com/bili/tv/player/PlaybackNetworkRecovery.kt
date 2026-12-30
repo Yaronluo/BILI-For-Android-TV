@@ -3,6 +3,7 @@ package com.bili.tv.player
 import androidx.media3.common.PlaybackException
 import androidx.media3.datasource.HttpDataSource
 import com.bili.tv.data.BiliApiClient
+import com.bili.tv.data.playbackMediaCdnTier
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 internal data class PreferredPlaybackUrls(val primary: String?, val backups: List<String>)
@@ -159,6 +160,7 @@ internal fun BiliApiClient.PlaybackSource.avoidingFailedPlaybackUrls(
 internal fun playbackFailureUrls(
     error: PlaybackException,
     source: BiliApiClient.PlaybackSource,
+    resolveTrackPrimaryUrl: ((String) -> String?)? = null,
 ): Set<String> {
     var cause: Throwable? = error
     var remaining = 16
@@ -167,9 +169,15 @@ internal fun playbackFailureUrls(
         remaining--
         if (current is HttpDataSource.HttpDataSourceException) {
             val request = current.dataSpec.uri.toString()
+            resolveTrackPrimaryUrl?.invoke(request)?.let { primary ->
+                return setOf(primary, request)
+            }
             return when {
-                request == source.url -> setOf(source.url)
-                request == source.audioUrl -> setOf(request)
+                request == source.url || request in source.videoBackupUrls ->
+                    setOf(source.url, request)
+                source.audioUrl != null &&
+                    (request == source.audioUrl || request in source.audioBackupUrls) ->
+                    setOf(source.audioUrl, request)
                 // A multiplexed HLS source can fail while loading a segment, not the manifest.
                 source.audioUrl == null -> setOf(source.url)
                 // Never guess which of two independent tracks failed. Refresh instead.
@@ -197,10 +205,12 @@ internal fun BiliApiClient.PlaybackSource.backupAfterFailure(
         current == null -> null
         current !in failedNow -> current
         else -> {
-            val usable = backups.filter { it.isNotBlank() && it !in blocked }
-            // A 403/567 often belongs to the CDN host, not to one signed URL. Prefer a different
-            // host when one exists, but keep the existing same-host backup as a fallback and
-            // never hard-exclude a host from an explicit fresh attempt.
+            val usable = backups
+                .filter { it.isNotBlank() && it !in blocked }
+                .sortedBy(::playbackMediaCdnTier)
+            // A 403/567 or stall often belongs to the CDN host, not to one signed URL. Prefer a
+            // healthier CDN tier and a different host when one exists, while keeping same-host
+            // backups as a fallback and never hard-excluding a host from an explicit fresh attempt.
             if (preferDifferentHost) {
                 usable.firstOrNull { backup ->
                     playbackUrlHost(backup)?.let { it !in blockedHosts } == true
