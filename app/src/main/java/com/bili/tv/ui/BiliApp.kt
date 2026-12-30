@@ -295,6 +295,9 @@ fun BiliApp(
                 checkpointId = event.checkpointId,
                 sessionRevision = sessionRevision,
             )
+            detailScreenStates.values.forEach { detailState ->
+                detailState.acknowledgePlaybackReport(event.checkpointId)
+            }
             mineScreenState.requestHistoryRefresh(event.checkpointId)
             accountLibrary.history.invalidate()
             if (homeScreenState.dashboard.session == sessionRevision) {
@@ -555,10 +558,7 @@ fun BiliApp(
             if (leaving is Route.Player) {
                 val parent = backStack.getOrNull(backStack.lastIndex - 1)
                 if (parent is Route.Detail) {
-                    detailScreenStates[parent]?.apply {
-                        resumeMayBeStale = true
-                        invalidateResumeForPlayback()
-                    }
+                    detailScreenStates[parent]?.markReturningFromPlayback()
                 }
             }
             markRouteActivation(RouteActivationReason.BACK_RESTORE)
@@ -1026,6 +1026,26 @@ fun BiliApp(
                     sessionRevision = sessionRevision,
                     checkpointId = checkpointId,
                 )
+                detailScreenStates.forEach { (detailRoute, detailState) ->
+                    val matchesRoute = (playedVideo.seasonId > 0L && playedVideo.seasonId == detailRoute.video.seasonId) ||
+                        (playedVideo.bvid.isNotBlank() && playedVideo.bvid == detailRoute.video.bvid) ||
+                        (playedVideo.aid > 0L && playedVideo.aid == detailRoute.video.aid) ||
+                        detailState.page?.episodes?.any { ep ->
+                            (playedVideo.epId > 0L && ep.epId == playedVideo.epId) ||
+                                (playedVideo.cid > 0L && ep.cid == playedVideo.cid) ||
+                                ep.id == playedVideo.id
+                        } == true
+                    if (matchesRoute) {
+                        detailState.recordPlaybackCheckpoint(
+                            playedVideo = playedVideo,
+                            positionMs = positionMs,
+                            durationMs = durationMs,
+                            finished = finished,
+                            checkpointId = checkpointId,
+                            authenticated = authStore.isLoggedIn,
+                        )
+                    }
+                }
             },
             )
             }

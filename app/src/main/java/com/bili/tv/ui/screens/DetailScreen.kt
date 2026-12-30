@@ -131,6 +131,7 @@ class DetailScreenState {
     internal var resume: DetailResumeSelection? = null
     internal var resumeReady = false
     internal var resumeMayBeStale = false
+    internal var localCheckpoint: DetailLocalCheckpoint? = null
 
     internal fun updateResume(selection: DetailResumeSelection) {
         resume = selection
@@ -138,28 +139,118 @@ class DetailScreenState {
         resumeMayBeStale = false
     }
 
-    internal fun refreshResumeFromLocal(positionMs: Long): DetailResumeSelection? {
+    /**
+     * Records a local playback checkpoint directly from the player so returning to Detail
+     * immediately reflects the exact episode and position (including multi-episode switches)
+     * and cannot be overwritten by an older cloud heartbeat still in flight.
+     */
+    internal fun recordPlaybackCheckpoint(
+        playedVideo: VideoItem,
+        positionMs: Long,
+        durationMs: Long,
+        finished: Boolean,
+        checkpointId: Long,
+        authenticated: Boolean,
+        recordedAtMs: Long = System.currentTimeMillis(),
+    ) {
+        val previous = localCheckpoint
+        if (previous != null && previous.checkpointId > checkpointId) return
+        val normalizedPosition = BiliPlaybackProgressStore.resumablePositionMs(
+            positionMs = positionMs,
+            durationMs = durationMs,
+            finished = finished,
+        )
+        val matchedEpisode = matchEpisode(page?.episodes.orEmpty(), playedVideo) ?: playedVideo
+        val checkpoint = DetailLocalCheckpoint(
+            video = matchedEpisode,
+            positionMs = normalizedPosition,
+            checkpointId = checkpointId,
+            pendingReport = authenticated,
+            reconcileAfterMs = if (authenticated) 0L else recordedAtMs,
+        )
+        localCheckpoint = checkpoint
+        resume = DetailResumeSelection(matchedEpisode, normalizedPosition)
+        resumeReady = true
         resumeMayBeStale = false
-        val current = resume ?: return null
-        if (positionMs <= 0L) {
-            resume = null
-            resumeReady = false
-            return null
-        }
-        return current.copy(positionMs = positionMs).also {
-            resume = it
-            resumeReady = true
+    }
+
+    internal fun acknowledgePlaybackReport(
+        checkpointId: Long,
+        acknowledgedAtMs: Long = System.currentTimeMillis(),
+    ) {
+        val current = localCheckpoint ?: return
+        if (current.checkpointId == checkpointId) {
+            localCheckpoint = current.copy(
+                pendingReport = false,
+                reconcileAfterMs = acknowledgedAtMs + DETAIL_REMOTE_PROPAGATION_GRACE_MS,
+            )
         }
     }
 
-    internal fun authoritativePlayPositionMs(): Long? {
-        val positionMs = resume?.positionMs?.takeIf { resumeReady }
-        resumeReady = false
-        return positionMs
+    internal fun markReturningFromPlayback() {
+        if (localCheckpoint == null) {
+            resumeMayBeStale = true
+            resumeReady = false
+        }
     }
+
+    internal fun hydrateResumeFromLocal(
+        latestLocal: BiliPlaybackProgressStore.ResumeEntry?,
+    ): DetailResumeSelection? {
+        resumeMayBeStale = false
+        if (latestLocal != null && latestLocal.positionMs > 0L) {
+            val selection = DetailResumeSelection(latestLocal.video, latestLocal.positionMs)
+            resume = selection
+            resumeReady = true
+            return selection
+        }
+        resume = null
+        resumeReady = false
+        return null
+    }
+
+    internal fun reconcileRemoteResume(
+        episodes: List<VideoItem>,
+        remoteSelection: DetailResumeSelection,
+        fetchedAtMs: Long = System.currentTimeMillis(),
+    ): DetailResumeSelection {
+        val checkpoint = localCheckpoint
+        val keepLocalCheckpoint = checkpoint != null &&
+            (checkpoint.pendingReport || fetchedAtMs < checkpoint.reconcileAfterMs)
+        val resolved = if (keepLocalCheckpoint) {
+            val canonicalEpisode = matchEpisode(episodes, checkpoint!!.video) ?: checkpoint.video
+            val normalized = BiliPlaybackProgressStore.resumablePositionMs(
+                positionMs = checkpoint.positionMs,
+                durationMs = canonicalEpisode.durationSeconds * 1000L,
+            )
+            DetailResumeSelection(canonicalEpisode, normalized)
+        } else {
+            localCheckpoint = null
+            remoteSelection
+        }
+        updateResume(resolved)
+        return resolved
+    }
+
+    internal fun authoritativePlayPositionMs(): Long? =
+        resume?.positionMs?.takeIf { resumeReady }
 
     internal fun invalidateResumeForPlayback() {
         resumeReady = false
+        resumeMayBeStale = true
+    }
+
+    private fun matchEpisode(episodes: List<VideoItem>, target: VideoItem): VideoItem? {
+        if (episodes.isEmpty()) return null
+        return episodes.firstOrNull { candidate ->
+            (target.epId > 0L && candidate.epId == target.epId) ||
+                (target.cid > 0L && candidate.cid == target.cid) ||
+                candidate.id == target.id
+        }
+    }
+
+    private companion object {
+        const val DETAIL_REMOTE_PROPAGATION_GRACE_MS = 1_500L
     }
 
     internal fun cachePageForSeriesRefresh(fresh: BiliApiClient.PgcDetailPage): BiliApiClient.PgcDetailPage {
@@ -278,13 +369,17 @@ internal fun DetailScreen(
             runCatching { playFocus.requestFocus() }
         }
         if (state.resumeMayBeStale) {
-            val cachedResume = state.resume
-            val localPosition = if (cachedResume == null) {
-                0L
-            } else {
-                withContext(Dispatchers.IO) { progressStore.positionMs(cachedResume.video) }
+            val localCandidates = buildList {
+                addAll(episodes)
+                state.resume?.video?.let(::add)
+                add(displayVideo)
+            }.distinctBy { item ->
+                item.epId.takeIf { it > 0L } ?: item.cid.takeIf { it > 0L } ?: item.id
             }
-            val hydrated = state.refreshResumeFromLocal(localPosition)
+            val latestLocal = withContext(Dispatchers.IO) {
+                progressStore.latestResume(localCandidates)
+            }
+            val hydrated = state.hydrateResumeFromLocal(latestLocal)
             resumeVideo = hydrated?.video
             resumePositionMs = hydrated?.positionMs ?: 0L
         }
@@ -327,7 +422,10 @@ internal fun DetailScreen(
             // Publish episodes and their resolved resume together, with no suspension in between.
             // A recreated parent starts from this snapshot while remote progress refreshes.
             val refreshedPage = state.cachePageForSeriesRefresh(page)
-            state.updateResume(DetailResumeSelection(selectedResumeVideo, resolvedPosition))
+            val publishedResume = state.reconcileRemoteResume(
+                episodes = freshEpisodes,
+                remoteSelection = DetailResumeSelection(selectedResumeVideo, resolvedPosition),
+            )
             displayVideo = page.video
             if (video.isPgc || video.seasonId > 0L) {
                 officialCardSubtitle = page.video.officialSubtitle
@@ -338,8 +436,8 @@ internal fun DetailScreen(
             series = state.page?.series.orEmpty()
             stats = page.stats
             isFollowing = page.isFollowing
-            resumeVideo = selectedResumeVideo
-            resumePositionMs = resolvedPosition
+            resumeVideo = publishedResume.video
+            resumePositionMs = publishedResume.positionMs
             loadedPage = refreshedPage
         } catch (error: CancellationException) {
             throw error
@@ -742,6 +840,14 @@ internal fun DetailScreen(
 internal data class DetailResumeSelection(
     val video: VideoItem,
     val positionMs: Long,
+)
+
+internal data class DetailLocalCheckpoint(
+    val video: VideoItem,
+    val positionMs: Long,
+    val checkpointId: Long,
+    val pendingReport: Boolean = true,
+    val reconcileAfterMs: Long = 0L,
 )
 
 /**
