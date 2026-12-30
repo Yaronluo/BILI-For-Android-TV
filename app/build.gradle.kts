@@ -15,8 +15,8 @@ android {
         applicationId = "com.bili.tv"
         minSdk = 23
         targetSdk = 36
-        versionCode = 158
-        versionName = "1.30.6"
+        versionCode = 159
+        versionName = "1.30.7"
         testInstrumentationRunner = "com.bili.tv.BiliTestRunner"
         val sourceId = providers.exec { commandLine("git", "rev-parse", "HEAD") }.standardOutput.asText.get().trim()
         val sourceDigest = MessageDigest.getInstance("SHA-256")

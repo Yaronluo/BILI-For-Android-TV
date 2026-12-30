@@ -5,25 +5,25 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * Release identification regression: versionCode 158 / versionName 1.30.6.
+ * Release identification regression: versionCode 159 / versionName 1.30.7.
  */
 class BuildConfigVersionTest {
 
     @Test
-    fun releaseIsVersionCodeOneFiveEight() {
+    fun releaseIsVersionCodeOneFiveNine() {
         val source = buildFileSource()
         assertTrue(
-            "versionCode must be 158",
-            source.contains("versionCode = 158"),
+            "versionCode must be 159",
+            source.contains("versionCode = 159"),
         )
     }
 
     @Test
-    fun releaseIsVersionNameOneThirtySix() {
+    fun releaseIsVersionNameOneThirtySeven() {
         val source = buildFileSource()
         assertTrue(
-            "versionName must be 1.30.6",
-            source.contains("versionName = \"1.30.6\""),
+            "versionName must be 1.30.7",
+            source.contains("versionName = \"1.30.7\""),
         )
     }
 
