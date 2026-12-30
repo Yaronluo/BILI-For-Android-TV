@@ -65,12 +65,23 @@ class BiliPlaybackProgressStoreTest {
     }
 
     @Test
-    fun positionAtNinetyFivePercent_isCleared() {
+    fun positionWithinLastTenSecondsAtNinetyFivePercent_isCleared() {
         assertEquals(
             0L,
             BiliPlaybackProgressStore.resumablePositionMs(
                 positionMs = 190_000L,
                 durationMs = 200_000L,
+            ),
+        )
+    }
+
+    @Test
+    fun longMoviePastNinetyFivePercent_isStillResumableWhileMinutesRemain() {
+        assertEquals(
+            9_962_526L,
+            BiliPlaybackProgressStore.resumablePositionMs(
+                positionMs = 9_962_526L,
+                durationMs = 10_358_983L,
             ),
         )
     }

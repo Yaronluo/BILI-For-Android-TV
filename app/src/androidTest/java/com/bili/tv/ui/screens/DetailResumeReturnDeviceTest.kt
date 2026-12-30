@@ -8,6 +8,8 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.test.platform.app.InstrumentationRegistry
 import com.bili.tv.data.BiliHttpClient
+import com.bili.tv.data.BiliPlaybackProgressStore
+import com.bili.tv.data.PlaybackProfile
 import com.bili.tv.model.VideoItem
 import com.bili.tv.ui.theme.BiliTheme
 import okhttp3.MediaType.Companion.toMediaType
@@ -19,6 +21,7 @@ import org.junit.Rule
 import org.junit.Test
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 class DetailResumeReturnDeviceTest {
@@ -92,6 +95,90 @@ class DetailResumeReturnDeviceTest {
         } finally {
             releaseRefresh.countDown()
             field.set(null, original)
+        }
+    }
+
+    @Test fun playerReturnUsesFreshLocalProgressBeforeTheDetailRefreshCompletes() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val progressStore = BiliPlaybackProgressStore(context, PlaybackProfile.Guest)
+        val watchedEpisode = VideoItem(
+            id = "ss1-ep-101",
+            title = "正片",
+            subtitle = "",
+            description = "",
+            duration = "",
+            category = "",
+            views = "",
+            accentStart = 0L,
+            accentEnd = 0L,
+            videoUrl = "",
+            bvid = "BV1xx411c7mD",
+            cid = 101L,
+            epId = 101L,
+            durationSeconds = 10_359L,
+        )
+        progressStore.save(watchedEpisode, 8_690_272L, 10_358_983L)
+
+        val blockRefresh = AtomicBoolean(false)
+        val refreshStarted = CountDownLatch(1)
+        val releaseRefresh = CountDownLatch(1)
+        val original = BiliHttpClient.client
+        val field = BiliHttpClient.javaClass.getDeclaredField("client").apply { isAccessible = true }
+        field.set(null, original.newBuilder().addInterceptor { chain ->
+            val url = chain.request().url
+            val body = when {
+                url.encodedPath == "/pgc/view/web/season" -> {
+                    if (blockRefresh.get()) {
+                        refreshStarted.countDown()
+                        check(releaseRefresh.await(30, TimeUnit.SECONDS))
+                    }
+                    """{"code":0,"result":{"season_id":1,"title":"电影","type":1,"episodes":[{"id":101,"cid":101,"bvid":"BV1xx411c7mD","title":"正片","long_title":"","duration":10359}],"user_status":{"progress":{"last_ep_id":101,"last_time":45}},"seasons":[]}}"""
+                }
+                url.encodedPath.contains("user/status") -> """{"code":-1}"""
+                url.encodedPath.contains("history") -> """{"code":0,"data":{"list":[]}}"""
+                else -> """{"code":0,"result":{"season_id":1,"title":"电影","type":1,"episodes":[],"seasons":[]}}"""
+            }
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                .body(body.toResponseBody("application/json".toMediaType())).build()
+        }.build())
+        try {
+            val state = DetailScreenState()
+            val showDetail = mutableStateOf(true)
+            var playedPositionMs: Long? = null
+            compose.setContent {
+                BiliTheme {
+                    if (showDetail.value) {
+                        DetailScreen(
+                            video = VideoItem("ss1", "电影", "", "", "", "电影", "", 0L, 0L, "", seasonId = 1, isPgc = true),
+                            state = state,
+                            profile = PlaybackProfile.Guest,
+                            onBack = {},
+                            onPlay = { _, positionMs -> playedPositionMs = positionMs },
+                            onOpenVideo = {},
+                        )
+                    }
+                }
+            }
+            compose.waitUntil(15000) { state.resume?.positionMs == 45_000L && state.resumeReady }
+            compose.onNodeWithText("继续播放").performClick()
+            compose.runOnIdle { assertEquals(45_000L, playedPositionMs) }
+
+            blockRefresh.set(true)
+            compose.runOnIdle {
+                showDetail.value = false
+                state.resumeMayBeStale = true
+            }
+            compose.waitForIdle()
+            compose.runOnIdle { showDetail.value = true }
+            compose.waitUntil(15000) {
+                refreshStarted.count == 1L && state.resume?.positionMs == 8_690_272L
+            }
+            compose.onNodeWithText("继续播放").performClick()
+            compose.runOnIdle { assertEquals(8_690_272L, playedPositionMs) }
+        } finally {
+            releaseRefresh.countDown()
+            field.set(null, original)
+            progressStore.save(watchedEpisode, 0L, 10_358_983L, finished = true)
         }
     }
 

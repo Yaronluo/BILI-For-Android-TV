@@ -129,6 +129,38 @@ class DetailScreenState {
     internal var episodeIndex = 0
     internal var episodeOffset = 0
     internal var resume: DetailResumeSelection? = null
+    internal var resumeReady = false
+    internal var resumeMayBeStale = false
+
+    internal fun updateResume(selection: DetailResumeSelection) {
+        resume = selection
+        resumeReady = true
+        resumeMayBeStale = false
+    }
+
+    internal fun refreshResumeFromLocal(positionMs: Long): DetailResumeSelection? {
+        resumeMayBeStale = false
+        val current = resume ?: return null
+        if (positionMs <= 0L) {
+            resume = null
+            resumeReady = false
+            return null
+        }
+        return current.copy(positionMs = positionMs).also {
+            resume = it
+            resumeReady = true
+        }
+    }
+
+    internal fun authoritativePlayPositionMs(): Long? {
+        val positionMs = resume?.positionMs?.takeIf { resumeReady }
+        resumeReady = false
+        return positionMs
+    }
+
+    internal fun invalidateResumeForPlayback() {
+        resumeReady = false
+    }
 
     internal fun cachePageForSeriesRefresh(fresh: BiliApiClient.PgcDetailPage): BiliApiClient.PgcDetailPage {
         val previousSeries = page?.series
@@ -245,6 +277,17 @@ internal fun DetailScreen(
             withFrameNanos { }
             runCatching { playFocus.requestFocus() }
         }
+        if (state.resumeMayBeStale) {
+            val cachedResume = state.resume
+            val localPosition = if (cachedResume == null) {
+                0L
+            } else {
+                withContext(Dispatchers.IO) { progressStore.positionMs(cachedResume.video) }
+            }
+            val hydrated = state.refreshResumeFromLocal(localPosition)
+            resumeVideo = hydrated?.video
+            resumePositionMs = hydrated?.positionMs ?: 0L
+        }
         try {
             val page = BiliApiClient.pgcDetailPage(video, authStore.cookie)
             val freshEpisodes = page.episodes.distinctBy { item -> item.epId.takeIf { it > 0 } ?: item.id }
@@ -284,7 +327,7 @@ internal fun DetailScreen(
             // Publish episodes and their resolved resume together, with no suspension in between.
             // A recreated parent starts from this snapshot while remote progress refreshes.
             val refreshedPage = state.cachePageForSeriesRefresh(page)
-            state.resume = DetailResumeSelection(selectedResumeVideo, resolvedPosition)
+            state.updateResume(DetailResumeSelection(selectedResumeVideo, resolvedPosition))
             displayVideo = page.video
             if (video.isPgc || video.seasonId > 0L) {
                 officialCardSubtitle = page.video.officialSubtitle
@@ -544,7 +587,7 @@ internal fun DetailScreen(
                         isFollowing = isFollowing,
                         inWatchLater = watchLaterSnapshot.resources.any { it.key == playableVideo.aid.toString() },
                         watchLaterLoading = watchLaterSnapshot.loading,
-                        onPlay = { onPlay(playableVideo, resumePositionMs) },
+                        onPlay = { onPlay(playableVideo, state.authoritativePlayPositionMs()) },
                         onOpenDescription = { showFullDescription = true },
                         onAction = ::performAction,
                     )
@@ -576,7 +619,10 @@ internal fun DetailScreen(
                                     resumePositionMs = resumePositionMs,
                                     progressStore = progressStore,
                                 ),
-                                onClick = { onPlay(episode, null) },
+                                onClick = {
+                                    state.invalidateResumeForPlayback()
+                                    onPlay(episode, null)
+                                },
                             )
                         }
                     }

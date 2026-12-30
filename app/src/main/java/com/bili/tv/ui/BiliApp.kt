@@ -551,6 +551,16 @@ fun BiliApp(
         val from = backStack.lastOrNull()?.diagnosticName().orEmpty()
         val canRestoreParent = backStack.size > 1
         if (canRestoreParent) {
+            val leaving = backStack.lastOrNull()
+            if (leaving is Route.Player) {
+                val parent = backStack.getOrNull(backStack.lastIndex - 1)
+                if (parent is Route.Detail) {
+                    detailScreenStates[parent]?.apply {
+                        resumeMayBeStale = true
+                        invalidateResumeForPlayback()
+                    }
+                }
+            }
             markRouteActivation(RouteActivationReason.BACK_RESTORE)
             navigationMotionDirection = -1
             backStack.removeAt(backStack.lastIndex)

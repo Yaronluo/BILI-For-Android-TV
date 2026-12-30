@@ -153,7 +153,7 @@ internal class BiliPlaybackProgressStore(
             if (finished || positionMs < 3_000L) return 0L
             if (durationMs > 0L) {
                 val remainingMs = durationMs - positionMs
-                if (remainingMs <= 15_000L || positionMs >= durationMs * 95 / 100) return 0L
+                if (remainingMs <= 15_000L) return 0L
             }
             return positionMs.coerceAtLeast(0L)
         }
