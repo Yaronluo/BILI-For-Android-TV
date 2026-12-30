@@ -6,30 +6,48 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PlaybackRecoveryEvidenceTest {
-    @Test fun replacementEngineCanConfirmRecoveryWithoutASecondErrorEvent() {
+    @Test fun recoveredAndNormallyExitedAttemptsNeverEmitTelemetryErrors() {
         val evidence = PlaybackRecoveryEvidence()
-        val outcomes = mutableListOf<String>()
-        evidence.error(0) { outcomes.add(it) }
-        evidence.error(10) { outcomes.add(it) }
-        evidence.resumed(); evidence.finish()
-        assertEquals(listOf("resumed", "resumed"), outcomes)
+        val committed = mutableListOf<String>()
+        evidence.stage(0) { committed.add("first") }
+        evidence.stage(5_000) { committed.add("second") }
+        assertTrue(evidence.hasPendingCandidate(5_000))
+        evidence.resumed()
+        assertFalse(evidence.hasPendingCandidate(5_001))
+        assertFalse(evidence.commitTerminalFailure(5_002))
+        assertTrue(committed.isEmpty())
+
+        evidence.stage(10_000) { committed.add("exit") }
+        evidence.finish()
+        assertFalse(evidence.commitTerminalFailure(10_001))
+        assertTrue(committed.isEmpty())
     }
-    @Test fun expiryAndExitRemainUnconfirmedRatherThanCountingFinalFailures() {
+
+    @Test fun terminalFailureCommitsLatestStagedErrorAndExpiryDropsStaleCandidates() {
         val evidence = PlaybackRecoveryEvidence()
-        val outcomes = mutableListOf<String>()
-        evidence.error(0) { outcomes.add(it) }
-        evidence.expire(29_999); assertTrue(outcomes.isEmpty())
-        evidence.expire(30_000); evidence.resumed()
-        evidence.error(40_000) { outcomes.add(it) }; evidence.finish(); evidence.finish()
-        assertEquals(listOf("unconfirmed", "unconfirmed"), outcomes)
+        val committed = mutableListOf<Pair<String, Long>>()
+        evidence.stage(0) { at -> committed.add("first" to at) }
+        evidence.stage(1_000) { at -> committed.add("second" to at) }
+        assertTrue(evidence.commitTerminalFailure(2_000))
+        assertFalse(evidence.commitTerminalFailure(2_001))
+        assertEquals(listOf("second" to 2_000L), committed)
+
+        evidence.stage(10_000) { at -> committed.add("expired" to at) }
+        assertTrue(evidence.hasPendingCandidate(69_999))
+        evidence.expire(70_000)
+        assertFalse(evidence.hasPendingCandidate(70_000))
+        assertFalse(evidence.commitTerminalFailure(70_001))
+        assertEquals(1, committed.size)
     }
-    @Test fun pendingErrorsAreBounded() {
+
+    @Test fun sharedErrorGateDeduplicatesAcrossReplacementEngines() {
         val evidence = PlaybackRecoveryEvidence()
-        val outcomes = mutableListOf<String>()
-        repeat(20) { evidence.error(it.toLong()) { outcomes.add(it) } }
-        assertEquals(8, outcomes.size)
-        evidence.finish(); assertEquals(20, outcomes.size)
+        assertTrue(evidence.claimError(2004, "java.io.IOException", 1_000, 403))
+        assertFalse(evidence.claimError(2004, "java.io.IOException", 30_000, 403))
+        assertTrue(evidence.claimError(2004, "java.io.IOException", 30_001, 503))
+        assertTrue(evidence.claimError(2004, "java.io.IOException", 61_000, 403))
     }
+
     @Test fun oldServerReceivesLegacyFieldsAndNewServerReceivesOnlyAllowlistedEvidence() {
         val extra = PlaybackTechnicalEvidence("a".repeat(40)+"-"+"b".repeat(16), 3, "audio", "hevc", "aac", 3, false).json()
         val batch = JSONObject().put("events", JSONArray().put(JSONObject().put("id", "same").put("evidence", extra)))

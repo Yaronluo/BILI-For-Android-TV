@@ -1027,6 +1027,11 @@ internal fun PlayerScreen(
             // cancellation, not a failed resolve, and must not surface as an error or hint.
             if (!shouldReportResolveFailure(error)) throw error
             resolveError = error.message ?: "无法取得播放地址"
+            if (resolveError?.contains("直播已经结束") != true) {
+                playbackEvidence.commitTerminalFailure(SystemClock.elapsedRealtime())
+            } else {
+                playbackEvidence.finish()
+            }
             DiagnosticLogger.error(
                 category = "player",
                 name = "resolve_failed",
@@ -1967,6 +1972,7 @@ internal fun ResolvedPlayerScreen(
                         LiveWindowRecoveryAction.STOP -> {
                             errorMessage = "直播进度持续落后"
                             errorHint = "自动恢复未成功，请重试或稍后再播放。"
+                            performanceDiagnostics.reportTerminalFailure(error)
                         }
                     }
                     return
@@ -2089,6 +2095,7 @@ internal fun ResolvedPlayerScreen(
                                 playbackNetworkFailureHint(error)
                             }
                         }
+                        performanceDiagnostics.reportTerminalFailure(error)
                         return
                     }
                     networkRecoveryPending = true
@@ -2143,6 +2150,7 @@ internal fun ResolvedPlayerScreen(
                     val message = playbackFailureMessage(failureKind, error.errorCodeName)
                     errorMessage = message.title
                     errorHint = message.hint
+                    performanceDiagnostics.reportTerminalFailure(error)
                 }
             }
 
@@ -2526,6 +2534,10 @@ internal fun ResolvedPlayerScreen(
                         } else {
                             "已自动切换线路、刷新地址并尝试降低画质，请按重试重新连接。"
                         }
+                        performanceDiagnostics.reportTerminalFailure(
+                            error = java.net.SocketTimeoutException(),
+                            fallbackCode = PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
+                        )
                     }
                 }
                 return@withContext
@@ -3491,6 +3503,7 @@ internal fun ResolvedPlayerScreen(
                 if (decoderRecovery && !compatibleAudio && !allowSameDecoderFormat && !decoderRecoveryChangesFormat(activeSource, preferredSource)) {
                     errorMessage = "未找到可用的兼容编码"
                     errorHint = "请重试或选择较低画质。"
+                    performanceDiagnostics.reportTerminalFailure()
                     qualitySwitchingId = null
                     return@onSuccess
                 }
@@ -3537,6 +3550,14 @@ internal fun ResolvedPlayerScreen(
                     } else {
                         "自动恢复未成功，请按重试重新获取播放地址。"
                     }
+                    performanceDiagnostics.reportTerminalFailure(
+                        error = error,
+                        fallbackCode = if (decoderRecovery) {
+                            PlaybackException.ERROR_CODE_DECODING_FAILED
+                        } else {
+                            PlaybackException.ERROR_CODE_IO_UNSPECIFIED
+                        },
+                    )
                 }
                 actionMessage = error.message ?: "画质切换失败，请稍后重试"
                 DiagnosticLogger.error(

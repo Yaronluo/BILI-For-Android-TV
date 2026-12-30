@@ -17,8 +17,17 @@ internal class DiagnosticPlayerListener(private val player: Player, private val 
     val playbackId = java.util.UUID.randomUUID().toString()
     private val origin = DiagnosticTrace.fields()
     private val started = SystemClock.elapsedRealtime()
+    private data class CapturedPlaybackError(
+        val info: com.bili.tv.telemetry.PlaybackErrorInfo,
+        val playbackId: String,
+        val elapsedMs: Long,
+        val state: Int,
+        val playWhenReady: Boolean,
+        val firstFrame: Boolean,
+        val evidence: com.bili.tv.telemetry.PlaybackTechnicalEvidence,
+        val occurredAt: Long,
+    )
     private val quality = com.bili.tv.telemetry.PlaybackQuality(started)
-    private val errorGate = com.bili.tv.telemetry.PlaybackErrorGate()
     private fun updateQuality() = quality.state(SystemClock.elapsedRealtime(), player.isPlaying,
         player.playbackState == Player.STATE_BUFFERING && player.playWhenReady,
         player.playWhenReady && player.playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE &&
@@ -35,42 +44,66 @@ internal class DiagnosticPlayerListener(private val player: Player, private val 
         if (isPlaying) handler.postDelayed(confirmResumed, 1_000)
     }
     override fun onPlayWhenReadyChanged(eventTime: AnalyticsListener.EventTime, playWhenReady: Boolean, reason: Int) { updateQuality() }
+    private fun captureError(error: Throwable, code: Int, now: Long): CapturedPlaybackError {
+        val httpStatus = com.bili.tv.player.playbackHttpStatus(error) ?: 0
+        val info = com.bili.tv.telemetry.PlaybackErrorInfo.from(code, error, httpStatus)
+        val state = player.playbackState
+        val ready = player.playWhenReady
+        val hadFrame = firstFrame
+        val occurredAt = System.currentTimeMillis()
+        var timeout = 0
+        var root: Throwable? = error
+        repeat(9) {
+            val next = root
+            if (next is androidx.media3.exoplayer.ExoTimeoutException) timeout = next.timeoutOperation.coerceIn(0, 4)
+            root = next?.cause?.takeIf { it !== next }
+        }
+        val exo = error as? androidx.media3.exoplayer.ExoPlaybackException
+        val rendererMime = exo?.rendererFormat?.sampleMimeType
+        val renderer = when {
+            rendererMime?.startsWith("audio/") == true || exo?.rendererName?.contains("audio", ignoreCase = true) == true -> "audio"
+            rendererMime?.startsWith("video/") == true || exo?.rendererName?.contains("video", ignoreCase = true) == true -> "video"
+            else -> "unknown"
+        }
+        val evidence = com.bili.tv.telemetry.PlaybackTechnicalEvidence(
+            com.bili.tv.BuildConfig.DIAGNOSTIC_BUILD_ID,
+            previousState, renderer, com.bili.tv.telemetry.PlaybackTechnicalEvidence.mime(videoMime),
+            com.bili.tv.telemetry.PlaybackTechnicalEvidence.mime(audioMime), timeout, live,
+            recovery = "unconfirmed",
+        )
+        return CapturedPlaybackError(info, playbackId, now - started, state, ready, hadFrame, evidence, occurredAt)
+    }
+    private fun submitCaptured(captured: CapturedPlaybackError, commitAt: Long) {
+        if (!recoveryEvidence.claimError(captured.info.code, captured.info.exception, commitAt, captured.info.httpStatus)) return
+        com.bili.tv.telemetry.Telemetry.playbackError(
+            captured.info, captured.playbackId, captured.elapsedMs,
+            captured.state, captured.playWhenReady, captured.firstFrame,
+            captured.evidence, captured.occurredAt,
+        )
+        emit("terminal_playback_failure", mapOf("errorCode" to captured.info.code, "httpStatus" to captured.info.httpStatus))
+    }
     override fun onPlayerError(eventTime: AnalyticsListener.EventTime, error: androidx.media3.common.PlaybackException) {
         handler.removeCallbacks(confirmResumed)
         updateQuality()
-        quality.failure()
-        val httpStatus = com.bili.tv.player.playbackHttpStatus(error) ?: 0
-        val info = com.bili.tv.telemetry.PlaybackErrorInfo.from(error.errorCode, error, httpStatus)
         val now = SystemClock.elapsedRealtime()
-        if (errorGate.claim(info.code, info.exception, now, info.httpStatus)) {
-            val state = player.playbackState
-            val ready = player.playWhenReady
-            val hadFrame = firstFrame
-            val occurredAt = System.currentTimeMillis()
-            var timeout = 0
-            var root: Throwable? = error
-            repeat(9) {
-                val next = root
-                if (next is androidx.media3.exoplayer.ExoTimeoutException) timeout = next.timeoutOperation.coerceIn(0, 4)
-                root = next?.cause?.takeIf { it !== next }
-            }
-            val exo = error as? androidx.media3.exoplayer.ExoPlaybackException
-            val rendererMime = exo?.rendererFormat?.sampleMimeType
-            val renderer = when {
-                rendererMime?.startsWith("audio/") == true || exo?.rendererName?.contains("audio", ignoreCase = true) == true -> "audio"
-                rendererMime?.startsWith("video/") == true || exo?.rendererName?.contains("video", ignoreCase = true) == true -> "video"
-                else -> "unknown"
-            }
-            val evidence = com.bili.tv.telemetry.PlaybackTechnicalEvidence(com.bili.tv.BuildConfig.DIAGNOSTIC_BUILD_ID,
-                previousState, renderer, com.bili.tv.telemetry.PlaybackTechnicalEvidence.mime(videoMime),
-                com.bili.tv.telemetry.PlaybackTechnicalEvidence.mime(audioMime), timeout, live)
-            recoveryEvidence.error(now) { outcome ->
-                com.bili.tv.telemetry.Telemetry.playbackError(info, playbackId, now - started,
-                    state, ready, hadFrame, evidence.copy(recovery = outcome), occurredAt)
-                emit("recovery_outcome", mapOf("outcome" to outcome, "errorCode" to info.code))
-            }
-            handler.postDelayed(expireEvidence, 30_000)
-        }
+        val captured = captureError(error, error.errorCode, now)
+        recoveryEvidence.stage(now) { commitAt -> submitCaptured(captured, commitAt) }
+        handler.removeCallbacks(expireEvidence)
+        handler.postDelayed(expireEvidence, com.bili.tv.telemetry.PlaybackRecoveryEvidence.CANDIDATE_WINDOW_MS)
+    }
+    /** Record a user-visible terminal playback failure after automatic recovery gives up. */
+    fun reportTerminalFailure(
+        error: Throwable? = null,
+        fallbackCode: Int = androidx.media3.common.PlaybackException.ERROR_CODE_UNSPECIFIED,
+    ) {
+        handler.removeCallbacks(confirmResumed)
+        handler.removeCallbacks(expireEvidence)
+        quality.failure()
+        val now = SystemClock.elapsedRealtime()
+        if (recoveryEvidence.commitTerminalFailure(now)) return
+        val fallback = error ?: return
+        val code = (fallback as? androidx.media3.common.PlaybackException)?.errorCode ?: fallbackCode
+        submitCaptured(captureError(fallback, code, now), now)
     }
     private var bufferAt = 0L
     private var bufferCount = 0
@@ -83,6 +116,7 @@ internal class DiagnosticPlayerListener(private val player: Player, private val 
         origin + fields + mapOf("playbackInstance" to playbackId, "engineId" to System.identityHashCode(player), "videoId" to video))
     override fun onPlaybackStateChanged(eventTime: AnalyticsListener.EventTime, state: Int) {
         if (state != Player.STATE_IDLE) previousState = state
+        if (state == Player.STATE_READY && player.playerError == null) recoveryEvidence.resumed()
         updateQuality()
         val now = SystemClock.elapsedRealtime()
         if (state == Player.STATE_BUFFERING && bufferAt == 0L) { bufferAt = now; bufferCount++; emit("buffer_start", mapOf("episode" to bufferCount)) }

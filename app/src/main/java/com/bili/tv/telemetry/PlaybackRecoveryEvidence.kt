@@ -1,25 +1,56 @@
 package com.bili.tv.telemetry
 
-/** Main-thread only, shared across automatic source replacements of one playback target. */
+/**
+ * Main-thread only, shared across automatic source/engine replacements of one playback target.
+ *
+ * Stages intermediate Media3 errors while automatic recovery runs and only commits a telemetry
+ * error when playback reaches a user-visible terminal failure. Recovered attempts and normal exits
+ * clear staged candidates silently instead of counting transient retries as playback failures.
+ */
 internal class PlaybackRecoveryEvidence {
-    private data class Pending(val at: Long, val report: (String) -> Unit)
-    private val pending = mutableListOf<Pending>()
-    fun error(now: Long, report: (String) -> Unit) {
+    private data class Candidate(val at: Long, val report: (Long) -> Unit)
+    private var latest: Candidate? = null
+    private val errorGate = PlaybackErrorGate()
+
+    fun stage(now: Long, report: (Long) -> Unit) {
         expire(now)
-        if (pending.size >= 12) pending.removeAt(0).report("unconfirmed")
-        pending.add(Pending(now, report))
+        latest = Candidate(now, report)
     }
-    fun resumed() { drain("resumed") }
+
+    fun hasPendingCandidate(now: Long): Boolean {
+        expire(now)
+        return latest != null
+    }
+
+    fun claimError(code: Int, exception: String, now: Long, httpStatus: Int = 0): Boolean =
+        errorGate.claim(code, exception, now, httpStatus)
+
+    /** Commit the staged error when playback abandons recovery and shows an error panel. */
+    fun commitTerminalFailure(now: Long): Boolean {
+        expire(now)
+        val candidate = latest ?: return false
+        latest = null
+        candidate.report(now)
+        return true
+    }
+
+    /** Playback recovered (playing or ready again); discard any staged transient error. */
+    fun resumed() {
+        latest = null
+    }
+
     fun expire(now: Long) {
-        val expired = pending.filter { now - it.at >= 30_000 }
-        pending.removeAll(expired.toSet())
-        expired.forEach { it.report("unconfirmed") }
+        val candidate = latest ?: return
+        if (now - candidate.at >= CANDIDATE_WINDOW_MS) latest = null
     }
-    fun finish() { drain("unconfirmed") }
-    private fun drain(outcome: String) {
-        val reports = pending.toList()
-        pending.clear()
-        reports.forEach { it.report(outcome) }
+
+    /** Leaving the playback target without a terminal error clears transient candidates. */
+    fun finish() {
+        latest = null
+    }
+
+    companion object {
+        internal const val CANDIDATE_WINDOW_MS = 60_000L
     }
 }
 
