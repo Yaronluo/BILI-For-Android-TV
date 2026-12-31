@@ -774,7 +774,17 @@ internal fun PlayerScreen(
     val onDemandRecoveryBudget = remember(playbackTarget) { OnDemandRecoveryBudget() }
     val decoderRecoveryBudget = remember(playbackTarget) { DecoderRecoveryBudget() }
     val playbackEvidence = remember(playbackTarget) { com.bili.tv.telemetry.PlaybackRecoveryEvidence() }
-    DisposableEffect(playbackEvidence) { onDispose { playbackEvidence.finish() } }
+    val playbackQuality = remember(playbackTarget) {
+        com.bili.tv.telemetry.PlaybackQuality(SystemClock.elapsedRealtime()).apply { markIdleUnstarted() }
+    }
+    DisposableEffect(playbackEvidence, playbackQuality) {
+        onDispose {
+            playbackEvidence.finish()
+            playbackQuality.finishIfActive(SystemClock.elapsedRealtime())?.let {
+                com.bili.tv.telemetry.Telemetry.playback(it)
+            }
+        }
+    }
 
     fun imeVisible(): Boolean? = ViewCompat.getRootWindowInsets(hostView)
         ?.isVisible(WindowInsetsCompat.Type.ime())
@@ -1141,6 +1151,7 @@ internal fun PlayerScreen(
                 liveRecoveryBudget = liveRecoveryBudget,
                 decoderRecoveryBudget = decoderRecoveryBudget,
                 sharedPlaybackEvidence = playbackEvidence,
+                sharedPlaybackQuality = playbackQuality,
                 requestCookie = authStore.cookie,
                 playlist = playlist,
                 nextSuggestion = nextSuggestion,
@@ -1380,6 +1391,7 @@ internal fun ResolvedPlayerScreen(
     liveRecoveryBudget: LiveWindowRecoveryBudget? = null,
     decoderRecoveryBudget: DecoderRecoveryBudget? = null,
     sharedPlaybackEvidence: com.bili.tv.telemetry.PlaybackRecoveryEvidence? = null,
+    sharedPlaybackQuality: com.bili.tv.telemetry.PlaybackQuality? = null,
     onDemandRecoveryBudget: OnDemandRecoveryBudget? = null,
 ) {
     val context = LocalContext.current
@@ -1889,8 +1901,15 @@ internal fun ResolvedPlayerScreen(
     }
 
     val performanceDiagnostics = remember(player) {
-        com.bili.tv.diagnostics.DiagnosticPlayerListener(player, video.id, activeSource.quality.id,
-            recoveryEvidence, video.liveRoomId > 0L)
+        com.bili.tv.diagnostics.DiagnosticPlayerListener(
+            player = player,
+            video = video.id,
+            requestedQuality = activeSource.quality.id,
+            recoveryEvidence = recoveryEvidence,
+            live = video.liveRoomId > 0L,
+            sharedQuality = sharedPlaybackQuality,
+            isNetworkOffline = { isDeviceDefinitelyOffline(context) },
+        )
     }
     suspend fun startCompatibilityRecovery(httpStatus: Int) {
         BiliHttpClient.evictAllConnections()
@@ -2311,7 +2330,7 @@ internal fun ResolvedPlayerScreen(
                 networkRecoveryJob?.cancel()
                 trackSession?.close()
                 player.removeListener(listener)
-                performanceDiagnostics.snapshot("release")
+                performanceDiagnostics.snapshot(if (background) "background_release" else "release")
                 player.removeAnalyticsListener(performanceDiagnostics)
                 player.removeAnalyticsListener(decoderDiagnostics)
                 val releaseAt = System.nanoTime()

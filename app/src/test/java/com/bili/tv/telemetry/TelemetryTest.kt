@@ -135,4 +135,36 @@ class TelemetryTest {
         assertEquals(1L, result["failures"])
         assertNull(quality.finish(20000))
     }
+
+    @Test fun sharedSessionQualityCombinesEngineReplacementsIntoOneAttemptAndResumesAfterBackground() {
+        val quality = PlaybackQuality(0).apply { markIdleUnstarted() }
+        // Unstarted target (e.g. failed initial resolve) emits no playback attempt.
+        assertNull(quality.finishIfActive(500))
+
+        // First engine starts, fails over before first frame, second engine renders and plays 4s.
+        quality.resumeEngine(1_000)
+        quality.state(1_000, false, true, isWaitingForFirstFrame = true)
+        quality.pauseForEngineReplacement(2_000)
+        quality.resumeEngine(3_000)
+        quality.state(3_000, false, true, isWaitingForFirstFrame = true)
+        quality.firstFrame(3_500)
+        quality.state(3_500, true, false, isWaitingForFirstFrame = true)
+        val firstSession = quality.finishIfActive(7_500)!!
+        assertEquals(1L, firstSession["attempts"])
+        assertEquals(0L, firstSession["failures"])
+        assertEquals(1L, firstSession["firstFrames"])
+        assertEquals(1_500L, firstSession["firstFrameMs"])
+        assertEquals(4_000L, firstSession["playingMs"])
+        assertNull(quality.finishIfActive(8_000))
+
+        // Returning from background starts a fresh session cleanly.
+        quality.resumeEngine(10_000)
+        quality.state(10_000, true, false, isWaitingForFirstFrame = true)
+        quality.firstFrame(10_200)
+        quality.failure()
+        val resumedSession = quality.finishIfActive(12_000)!!
+        assertEquals(1L, resumedSession["attempts"])
+        assertEquals(1L, resumedSession["failures"])
+        assertEquals(2_000L, resumedSession["playingMs"])
+    }
 }

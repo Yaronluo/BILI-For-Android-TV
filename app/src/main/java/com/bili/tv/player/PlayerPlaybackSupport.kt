@@ -437,3 +437,21 @@ internal fun playbackFailureMessage(
         hint = "请重新播放；若问题持续出现，可退出视频后重试。",
     )
 }
+
+/**
+ * Returns true only when Android explicitly reports no active internet-capable network.
+ * Intentionally avoids NET_CAPABILITY_VALIDATED because TVs behind domestic networks often lack
+ * captive-portal validation while still having full Bilibili connectivity. Fails open on errors.
+ */
+internal fun isDeviceDefinitelyOffline(context: Context): Boolean = runCatching {
+    val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager
+        ?: return false
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+        val active = cm.activeNetwork ?: return true
+        val capabilities = cm.getNetworkCapabilities(active) ?: return true
+        !capabilities.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    } else {
+        @Suppress("DEPRECATION")
+        cm.activeNetworkInfo?.isConnected != true
+    }
+}.getOrDefault(false)

@@ -76,4 +76,14 @@ class PlaybackErrorInfoTest {
         repeat(4) { assertTrue(gate.claim(4000 + it, "Exception", 60_001)) }
         assertFalse(gate.claim(5000, "Exception", 120_000))
     }
+
+    @Test fun offlineSuppressionOnlyDropsPureTransportFailuresWithoutHttpStatus() {
+        val dns = PlaybackErrorInfo.from(2001, java.net.UnknownHostException(), 0)
+        val http403 = PlaybackErrorInfo.from(2004, IOException(), 403)
+        val decoder = PlaybackErrorInfo.from(4003, IllegalStateException(), 0)
+        assertTrue(shouldSuppressOfflinePlaybackError(dns, isDeviceOffline = true))
+        assertFalse(shouldSuppressOfflinePlaybackError(dns, isDeviceOffline = false))
+        assertFalse(shouldSuppressOfflinePlaybackError(http403, isDeviceOffline = true))
+        assertFalse(shouldSuppressOfflinePlaybackError(decoder, isDeviceOffline = true))
+    }
 }

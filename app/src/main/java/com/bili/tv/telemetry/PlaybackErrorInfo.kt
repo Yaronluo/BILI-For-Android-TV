@@ -42,6 +42,14 @@ internal data class PlaybackErrorInfo(val code: Int, val exception: String, val 
     }
 }
 
+/**
+ * Only suppress pure transport errors (no upstream HTTP status) when Android explicitly reports
+ * no active internet-capable network. Upstream HTTP responses and decoder/audio/source failures
+ * are always retained.
+ */
+internal fun shouldSuppressOfflinePlaybackError(info: PlaybackErrorInfo, isDeviceOffline: Boolean): Boolean =
+    isDeviceOffline && info.category == "network" && info.httpStatus == 0
+
 /** Repeated callbacks are bounded even if a player repeatedly retries the same failure. */
 internal class PlaybackErrorGate {
     private val last = mutableMapOf<String, Long>()

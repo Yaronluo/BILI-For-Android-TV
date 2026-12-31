@@ -13,7 +13,9 @@ import androidx.media3.exoplayer.source.MediaLoadData
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 internal class DiagnosticPlayerListener(private val player: Player, private val video: String, private val requestedQuality: Int,
     private val recoveryEvidence: com.bili.tv.telemetry.PlaybackRecoveryEvidence = com.bili.tv.telemetry.PlaybackRecoveryEvidence(),
-    private val live: Boolean = false) : AnalyticsListener {
+    private val live: Boolean = false,
+    private val sharedQuality: com.bili.tv.telemetry.PlaybackQuality? = null,
+    private val isNetworkOffline: () -> Boolean = { false }) : AnalyticsListener {
     val playbackId = java.util.UUID.randomUUID().toString()
     private val origin = DiagnosticTrace.fields()
     private val started = SystemClock.elapsedRealtime()
@@ -27,7 +29,9 @@ internal class DiagnosticPlayerListener(private val player: Player, private val 
         val evidence: com.bili.tv.telemetry.PlaybackTechnicalEvidence,
         val occurredAt: Long,
     )
-    private val quality = com.bili.tv.telemetry.PlaybackQuality(started)
+    private val quality = (sharedQuality ?: com.bili.tv.telemetry.PlaybackQuality(started)).also {
+        if (sharedQuality != null) it.resumeEngine(started)
+    }
     private fun updateQuality() = quality.state(SystemClock.elapsedRealtime(), player.isPlaying,
         player.playbackState == Player.STATE_BUFFERING && player.playWhenReady,
         player.playWhenReady && player.playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE &&
@@ -74,6 +78,11 @@ internal class DiagnosticPlayerListener(private val player: Player, private val 
         return CapturedPlaybackError(info, playbackId, now - started, state, ready, hadFrame, evidence, occurredAt)
     }
     private fun submitCaptured(captured: CapturedPlaybackError, commitAt: Long) {
+        if (com.bili.tv.telemetry.shouldSuppressOfflinePlaybackError(captured.info, isNetworkOffline())) {
+            emit("offline_terminal_failure_suppressed", mapOf("errorCode" to captured.info.code))
+            return
+        }
+        quality.failure()
         if (!recoveryEvidence.claimError(captured.info.code, captured.info.exception, commitAt, captured.info.httpStatus)) return
         com.bili.tv.telemetry.Telemetry.playbackError(
             captured.info, captured.playbackId, captured.elapsedMs,
@@ -98,10 +107,13 @@ internal class DiagnosticPlayerListener(private val player: Player, private val 
     ) {
         handler.removeCallbacks(confirmResumed)
         handler.removeCallbacks(expireEvidence)
-        quality.failure()
         val now = SystemClock.elapsedRealtime()
         if (recoveryEvidence.commitTerminalFailure(now)) return
-        val fallback = error ?: return
+        val fallback = error
+        if (fallback == null) {
+            quality.failure()
+            return
+        }
         val code = (fallback as? androidx.media3.common.PlaybackException)?.errorCode ?: fallbackCode
         submitCaptured(captureError(fallback, code, now), now)
     }
@@ -190,13 +202,20 @@ internal class DiagnosticPlayerListener(private val player: Player, private val 
     override fun onLoadError(eventTime: AnalyticsListener.EventTime, loadEventInfo: LoadEventInfo, mediaLoadData: MediaLoadData, error: java.io.IOException, wasCanceled: Boolean) =
         load("media_load_error", loadEventInfo, mediaLoadData, mapOf("exception" to error.javaClass.simpleName, "cancelled" to wasCanceled))
     fun snapshot(reason: String = "periodic") {
-        recoveryEvidence.expire(SystemClock.elapsedRealtime())
-        if (reason == "release") {
+        val now = SystemClock.elapsedRealtime()
+        recoveryEvidence.expire(now)
+        if (reason == "release" || reason == "background_release") {
             handler.removeCallbacks(confirmResumed)
             handler.removeCallbacks(expireEvidence)
         }
-        if (reason == "release") quality.finish(SystemClock.elapsedRealtime())?.let {
-            com.bili.tv.telemetry.Telemetry.playback(it)
+        if (reason == "background_release") {
+            quality.finishIfActive(now)?.let { com.bili.tv.telemetry.Telemetry.playback(it) }
+        } else if (reason == "release") {
+            if (sharedQuality != null) {
+                quality.pauseForEngineReplacement(now)
+            } else {
+                quality.finish(now)?.let { com.bili.tv.telemetry.Telemetry.playback(it) }
+            }
         }
         counters?.ensureUpdated()
         emit("performance_snapshot", mapOf("reason" to reason, "renderedFrames" to counters?.renderedOutputBufferCount,
