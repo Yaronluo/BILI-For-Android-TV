@@ -808,7 +808,7 @@ internal fun SearchScreen(
                 category = "search",
                 name = "load_more_failed",
                 throwable = error,
-                fields = mapOf("page" to nextPage),
+                fields = mapOf("pageNum" to nextPage),
             )
         } finally {
             state.loadingMore = false
@@ -886,7 +886,7 @@ internal fun SearchScreen(
                 category = "search",
                 name = "bangumi_load_more_failed",
                 throwable = error,
-                fields = mapOf("page" to nextPage),
+                fields = mapOf("pageNum" to nextPage),
             )
         } finally {
             state.bangumiLoadingMore = false
@@ -932,7 +932,7 @@ internal fun SearchScreen(
                 category = "search",
                 name = "films_load_more_failed",
                 throwable = error,
-                fields = mapOf("page" to nextPage),
+                fields = mapOf("pageNum" to nextPage),
             )
         } finally {
             state.filmsLoadingMore = false

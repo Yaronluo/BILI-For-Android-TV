@@ -23,6 +23,24 @@ class DiagnosticTraceTest {
         assertEquals(0, fields["items"]); assertEquals(false, fields["hasMore"])
         assertFalse(fields.toString().contains("secret-cursor"))
     }
+
+    @Test fun pagedResultsUsePageNumSoRoutePageFieldIsPreserved() = runBlocking {
+        val resultFields = diagnosticResultFields(
+            com.bili.tv.data.BiliApiClient.LiveRoomPage(
+                items = emptyList(),
+                page = 7,
+                hasMore = true,
+            ),
+        )
+        assertEquals(7, resultFields["pageNum"])
+        assertFalse(resultFields.containsKey("page"))
+
+        DiagnosticTrace.pageEntered("home")
+        DiagnosticTrace.operation("api", "pgcIndexPage", mapOf("pageNum" to 42)) {
+            assertEquals("home", DiagnosticTrace.fields()["page"])
+            assertEquals(42, DiagnosticTrace.fields()["pageNum"])
+        }
+    }
     @Test fun operationIdentitySurvivesWorkerSwitchAndNestedOperationsRestoreParent() = runBlocking {
         DiagnosticTrace.pageEntered("test")
         DiagnosticTrace.operation("api", "parent") {

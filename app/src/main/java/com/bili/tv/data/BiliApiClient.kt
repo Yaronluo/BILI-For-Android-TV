@@ -407,7 +407,7 @@ object BiliApiClient {
     )
 
     suspend fun recommended(page: Int = 1, pageSize: Int = 24): List<VideoItem> {
-        return com.bili.tv.diagnostics.DiagnosticTrace.operation("api", "recommended", mapOf("page" to page, "pageSize" to pageSize)) {
+        return com.bili.tv.diagnostics.DiagnosticTrace.operation("api", "recommended", mapOf("pageNum" to page, "pageSize" to pageSize)) {
             val body = getJsonTextWithTimeoutRetry(
                 "$API_BASE/x/web-interface/index/top/feed/rcmd?ps=$pageSize&fresh_idx=$page",
                 operation = "recommended",
@@ -417,7 +417,7 @@ object BiliApiClient {
     }
 
     suspend fun popular(page: Int = 1, pageSize: Int = 24): List<VideoItem> {
-        return com.bili.tv.diagnostics.DiagnosticTrace.operation("api", "popular", mapOf("page" to page, "pageSize" to pageSize)) {
+        return com.bili.tv.diagnostics.DiagnosticTrace.operation("api", "popular", mapOf("pageNum" to page, "pageSize" to pageSize)) {
             val body = getJsonTextWithTimeoutRetry(
                 "$API_BASE/x/web-interface/popular?pn=$page&ps=$pageSize",
                 operation = "popular",
@@ -513,7 +513,7 @@ object BiliApiClient {
     }
 
     suspend fun liveRooms(page: Int = 1): LiveRoomPage {
-        return com.bili.tv.diagnostics.DiagnosticTrace.operation("api", "liveRooms", mapOf("page" to page)) {
+        return com.bili.tv.diagnostics.DiagnosticTrace.operation("api", "liveRooms", mapOf("pageNum" to page)) {
             val body = getJsonTextWithTimeoutRetry(
                 "$LIVE_API_BASE/xlive/web-interface/v1/webMain/getMoreRecList" +
                     "?platform=web&page=${page.coerceAtLeast(1)}",
@@ -528,7 +528,7 @@ object BiliApiClient {
         parentAreaId: Int,
         page: Int = 1,
     ): LiveRoomPage {
-        return com.bili.tv.diagnostics.DiagnosticTrace.operation("api", "liveAreaRooms", mapOf("page" to page)) {
+        return com.bili.tv.diagnostics.DiagnosticTrace.operation("api", "liveAreaRooms", mapOf("pageNum" to page)) {
             require(parentAreaId > 0) { "直播分区无效" }
             val requestedPage = page.coerceAtLeast(1)
             val body = getJsonTextWithTimeoutRetry(
@@ -543,7 +543,7 @@ object BiliApiClient {
     }
 
     suspend fun followedLiveRooms(cookie: String, page: Int = 1): LiveRoomPage {
-        return com.bili.tv.diagnostics.DiagnosticTrace.operation("api", "followedLiveRooms", mapOf("page" to page)) {
+        return com.bili.tv.diagnostics.DiagnosticTrace.operation("api", "followedLiveRooms", mapOf("pageNum" to page)) {
             if (cookie.isBlank()) {
                 return@operation LiveRoomPage(emptyList(), page.coerceAtLeast(1), hasMore = false)
             }
@@ -769,7 +769,7 @@ object BiliApiClient {
         page: Int = 1,
         cookie: String = "",
     ): SearchVideoPage {
-        return com.bili.tv.diagnostics.DiagnosticTrace.operation("api", "searchVideoPage", mapOf("page" to page)) {
+        return com.bili.tv.diagnostics.DiagnosticTrace.operation("api", "searchVideoPage", mapOf("pageNum" to page)) {
             val pageSize = 20
             if (keyword.isBlank()) {
                 val items = popular(page = page, pageSize = pageSize)
@@ -931,7 +931,7 @@ object BiliApiClient {
         pageSize: Int = 20,
         cookie: String = "",
     ): SearchMediaPage {
-        return com.bili.tv.diagnostics.DiagnosticTrace.operation("api", "searchMediaPage", mapOf("page" to page, "pageSize" to pageSize)) {
+        return com.bili.tv.diagnostics.DiagnosticTrace.operation("api", "searchMediaPage", mapOf("pageNum" to page, "pageSize" to pageSize)) {
             val normalizedKeyword = cleanText(keyword).trim()
             if (normalizedKeyword.isBlank()) return@operation SearchMediaPage(emptyList(), page, pageSize, 0, 0, false)
             return@operation withPublicSession(cookie) { requestCookie ->
@@ -1118,7 +1118,7 @@ object BiliApiClient {
         sort: String = "0",
         indexType: Int = defaultPgcIndexType(seasonType),
     ): PgcIndexResultPage {
-        return com.bili.tv.diagnostics.DiagnosticTrace.operation("api", "pgcIndexPage", mapOf("page" to page, "pageSize" to pageSize, "seasonType" to seasonType)) {
+        return com.bili.tv.diagnostics.DiagnosticTrace.operation("api", "pgcIndexPage", mapOf("pageNum" to page, "pageSize" to pageSize, "seasonType" to seasonType)) {
             val parameters = linkedMapOf(
                 "season_version" to "-1",
                 "spoken_language_type" to "-1",
@@ -1309,7 +1309,7 @@ object BiliApiClient {
         page: Int = 1,
         pageSize: Int = 50,
     ): FavoriteFolderListPage {
-        return com.bili.tv.diagnostics.DiagnosticTrace.operation("api", "favoriteFoldersPage", mapOf("page" to page, "pageSize" to pageSize)) {
+        return com.bili.tv.diagnostics.DiagnosticTrace.operation("api", "favoriteFoldersPage", mapOf("pageNum" to page, "pageSize" to pageSize)) {
             if (cookie.isBlank() || mid <= 0L) {
                 return@operation FavoriteFolderListPage(emptyList(), page, pageSize, 0, hasMore = false)
             }
@@ -1385,7 +1385,7 @@ object BiliApiClient {
         page: Int = 1,
         pageSize: Int = 30,
     ): FollowedCreatorsPage {
-        return com.bili.tv.diagnostics.DiagnosticTrace.operation("api", "followedCreatorsPage", mapOf("page" to page, "pageSize" to pageSize)) {
+        return com.bili.tv.diagnostics.DiagnosticTrace.operation("api", "followedCreatorsPage", mapOf("pageNum" to page, "pageSize" to pageSize)) {
             if (cookie.isBlank() || mid <= 0L) {
                 return@operation FollowedCreatorsPage(emptyList(), page, hasMore = false, total = 0)
             }
@@ -1437,7 +1437,7 @@ object BiliApiClient {
         knownKeys: Set<String> = emptySet(),
         knownTotal: Int = 0,
     ): FavoriteResourcePage {
-        return com.bili.tv.diagnostics.DiagnosticTrace.operation("api", "favoriteFolderPage", mapOf("page" to page, "pageSize" to pageSize)) {
+        return com.bili.tv.diagnostics.DiagnosticTrace.operation("api", "favoriteFolderPage", mapOf("pageNum" to page, "pageSize" to pageSize)) {
             if (cookie.isBlank() || folderId <= 0L) {
                 return@operation FavoriteResourcePage(emptyList(), page, pageSize, 0, hasMore = false)
             }
@@ -1630,7 +1630,7 @@ object BiliApiClient {
         page: Int = 1,
         pageSize: Int = 20,
     ): List<VideoItem> {
-        return com.bili.tv.diagnostics.DiagnosticTrace.operation("api", "followedBangumi", mapOf("page" to page, "pageSize" to pageSize)) {
+        return com.bili.tv.diagnostics.DiagnosticTrace.operation("api", "followedBangumi", mapOf("pageNum" to page, "pageSize" to pageSize)) {
             if (cookie.isBlank() || mid == 0L) return@operation emptyList()
             val root = checked(
                 getJson(
@@ -3232,7 +3232,7 @@ object BiliApiClient {
         cookie: String = "",
         order: String = "pubdate",
         keyword: String = "",
-    ): List<VideoItem> = com.bili.tv.diagnostics.DiagnosticTrace.operation("api", "creatorVideos", mapOf("page" to page, "pageSize" to pageSize)) { creatorVideosPage(
+    ): List<VideoItem> = com.bili.tv.diagnostics.DiagnosticTrace.operation("api", "creatorVideos", mapOf("pageNum" to page, "pageSize" to pageSize)) { creatorVideosPage(
         mid = mid,
         page = page,
         pageSize = pageSize,
@@ -3356,7 +3356,7 @@ object BiliApiClient {
             .getOrThrow()
 
         }
-        return com.bili.tv.diagnostics.DiagnosticTrace.operation("api", "creatorVideosPage", mapOf("page" to page, "pageSize" to pageSize)) { diagnosticWork() }
+        return com.bili.tv.diagnostics.DiagnosticTrace.operation("api", "creatorVideosPage", mapOf("pageNum" to page, "pageSize" to pageSize)) { diagnosticWork() }
     }
 
     internal suspend fun guestCookie(forceRefresh: Boolean = false): String {
@@ -3486,7 +3486,7 @@ object BiliApiClient {
         pageSize: Int = 30,
         cookie: String = "",
     ): CreatorCollectionVideosPage {
-        return com.bili.tv.diagnostics.DiagnosticTrace.operation("api", "creatorCollectionVideosPage", mapOf("page" to page, "pageSize" to pageSize)) {
+        return com.bili.tv.diagnostics.DiagnosticTrace.operation("api", "creatorCollectionVideosPage", mapOf("pageNum" to page, "pageSize" to pageSize)) {
             if (mid <= 0L || collectionId <= 0L) {
                 return@operation CreatorCollectionVideosPage(emptyList(), page, pageSize, 0, hasMore = false)
             }

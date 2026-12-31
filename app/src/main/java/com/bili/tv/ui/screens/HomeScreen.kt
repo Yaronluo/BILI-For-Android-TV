@@ -703,7 +703,7 @@ internal fun HomeScreen(
                 category = "home",
                 name = "load_more_failed",
                 throwable = error,
-                fields = mapOf("tab" to selectedTab.name, "page" to nextPage),
+                fields = mapOf("tab" to selectedTab.name, "pageNum" to nextPage),
             )
         } finally {
             remoteState = remoteState.copy(loadingMore = false)

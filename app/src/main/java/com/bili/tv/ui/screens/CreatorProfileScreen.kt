@@ -572,7 +572,7 @@ internal fun CreatorProfileScreen(
                 category = "creator",
                 name = "load_more_failed",
                 throwable = error,
-                fields = mapOf("mid" to mid, "page" to nextPage),
+                fields = mapOf("mid" to mid, "pageNum" to nextPage),
             )
         } finally {
             loadingMore = false
@@ -631,7 +631,7 @@ internal fun CreatorProfileScreen(
                 category = "creator",
                 name = "collection_load_more_failed",
                 throwable = error,
-                fields = mapOf("mid" to mid, "collectionId" to collection.id, "page" to nextPage),
+                fields = mapOf("mid" to mid, "collectionId" to collection.id, "pageNum" to nextPage),
             )
         } finally {
             collectionLoadingMore = false

@@ -421,7 +421,7 @@ internal fun PgcIndexScreen(
                 throwable = throwable,
                 fields = mapOf(
                     "category" to activeCategory.name,
-                    "page" to nextPage,
+                    "pageNum" to nextPage,
                     "itemCount" to videos.size,
                 ),
             )
