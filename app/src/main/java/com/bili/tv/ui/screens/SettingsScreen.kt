@@ -10,6 +10,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -48,6 +50,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -83,6 +86,7 @@ import com.bili.tv.ui.APP_AUTHOR
 import com.bili.tv.ui.APP_COPYRIGHT
 import com.bili.tv.ui.APP_DISCLAIMER
 import com.bili.tv.ui.APP_MAINTENANCE
+import com.bili.tv.ui.LocalCompactUi
 import com.bili.tv.ui.APP_RELEASES_URL
 import com.bili.tv.ui.components.AppUpdateDialog
 import com.bili.tv.ui.components.AppUpdateDialogState
@@ -335,11 +339,17 @@ fun SettingsScreen(
         }
     }
 
+    val compactUi = LocalCompactUi.current
     Box(modifier = Modifier.fillMaxSize()) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(start = 42.dp, top = 30.dp, end = 64.dp, bottom = 34.dp),
+                .padding(
+                    start = if (compactUi) 20.dp else 42.dp,
+                    top = if (compactUi) 20.dp else 30.dp,
+                    end = if (compactUi) 20.dp else 64.dp,
+                    bottom = if (compactUi) 20.dp else 34.dp,
+                ),
         ) {
             SectionTitle(title = "设置", subtitle = selectedTab.subtitle)
             Spacer(Modifier.height(17.dp))
@@ -959,13 +969,26 @@ internal fun settingsChoiceOptions(
     }
 }
 
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 private fun SettingsTabBar(
     selected: SettingsTab,
     onSelected: (SettingsTab) -> Unit,
     selectedTabFocusRequester: FocusRequester,
 ) {
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    val windowInfo = LocalWindowInfo.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .focusProperties {
+                enter = {
+                    if (windowInfo.isWindowFocused) FocusRequester.Default
+                    else FocusRequester.Cancel
+                }
+            },
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
         SettingsTab.entries.forEach { tab ->
             SettingsTabItem(
                 tab = tab,
@@ -1023,9 +1046,10 @@ private fun SettingsTabItem(
 
 @Composable
 private fun SettingsList(content: androidx.compose.foundation.lazy.LazyListScope.() -> Unit) {
+    val compactUi = LocalCompactUi.current
     LazyColumn(
         modifier = Modifier
-            .fillMaxWidth(0.82f)
+            .fillMaxWidth(if (compactUi) 1f else 0.82f)
             .fillMaxHeight(),
         content = content,
     )

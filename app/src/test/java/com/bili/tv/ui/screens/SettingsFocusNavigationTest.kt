@@ -34,6 +34,29 @@ class SettingsFocusNavigationTest {
         assertTrue(diagnostics.contains("Modifier.focusProperties { up = upFocusRequester }"))
     }
 
+    @Test
+    fun `dialogs guard touch mode focus requests and settings tabs handle narrow windows`() {
+        val app = source("app/src/main/java/com/bili/tv/ui/BiliApp.kt")
+        val settings = source("app/src/main/java/com/bili/tv/ui/screens/SettingsScreen.kt")
+        val diagnostics = source("app/src/main/java/com/bili/tv/ui/screens/DiagnosticLogContent.kt")
+
+        val firstRunDialog = app.substringAfter("private fun FirstRunNoticeDialog(")
+            .substringBefore("private fun FirstRunInfoRow(")
+        assertTrue(firstRunDialog.indexOf("Dialog(") < firstRunDialog.indexOf("requestFocusConfirmed("))
+        assertTrue(firstRunDialog.contains("inputModeManager.inputMode != InputMode.Touch"))
+
+        assertTrue(settings.contains(".horizontalScroll(rememberScrollState())"))
+        assertTrue(settings.contains("if (windowInfo.isWindowFocused) FocusRequester.Default"))
+
+        assertEquals(
+            0,
+            "if \\(requestFocusConfirmed\\((uploadFocus|clearFocus)".toRegex()
+                .findAll(diagnostics).count(),
+        )
+        assertTrue(diagnostics.contains("widthIn(max = 540.dp)"))
+        assertTrue(diagnostics.contains("widthIn(max = if (stacked) 460.dp else 820.dp)"))
+    }
+
     private fun source(path: String): String {
         val file = listOf(path, path.removePrefix("app/"))
             .map(::File)

@@ -8,6 +8,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -18,8 +19,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -67,6 +71,7 @@ import com.bili.tv.diagnostics.DiagnosticDownloadServer
 import com.bili.tv.diagnostics.DiagnosticUploader
 import com.bili.tv.diagnostics.DiagnosticUploads
 import com.bili.tv.diagnostics.diagnosticFocus
+import com.bili.tv.ui.LocalCompactUi
 import com.bili.tv.ui.components.FocusButton
 import com.bili.tv.ui.components.requestFocusConfirmed
 import com.bili.tv.ui.components.rememberRequestCoverFrame
@@ -124,20 +129,30 @@ internal fun DiagnosticLogContent(upFocusRequester: FocusRequester? = null) {
     var clearFocused by remember { mutableStateOf(false) }
     var restoreClearFocus by remember { mutableStateOf(false) }
     val parentWindow = LocalWindowInfo.current
+    val inputModeManager = LocalInputModeManager.current
+    val compactUi = LocalCompactUi.current
     LaunchedEffect(parentWindow.isWindowFocused, restoreUploadFocus) {
         if (parentWindow.isWindowFocused && restoreUploadFocus) {
-            if (requestFocusConfirmed(uploadFocus, { uploadFocused })) restoreUploadFocus = false
+            if (inputModeManager.inputMode != InputMode.Touch) {
+                requestFocusConfirmed(uploadFocus, { uploadFocused })
+            }
+            restoreUploadFocus = false
         }
     }
     LaunchedEffect(parentWindow.isWindowFocused, restoreDownloadFocus) {
         if (parentWindow.isWindowFocused && restoreDownloadFocus) {
-            requestFocusConfirmed(downloadFocus, { downloadFocused }, attempts = 8)
+            if (inputModeManager.inputMode != InputMode.Touch) {
+                requestFocusConfirmed(downloadFocus, { downloadFocused }, attempts = 8)
+            }
             restoreDownloadFocus = false
         }
     }
     LaunchedEffect(parentWindow.isWindowFocused, restoreClearFocus) {
         if (parentWindow.isWindowFocused && restoreClearFocus) {
-            if (requestFocusConfirmed(clearFocus, { clearFocused })) restoreClearFocus = false
+            if (inputModeManager.inputMode != InputMode.Touch) {
+                requestFocusConfirmed(clearFocus, { clearFocused })
+            }
+            restoreClearFocus = false
         }
     }
     fun closeDownload() { server?.close(); server = null; qrReport = null }
@@ -190,7 +205,7 @@ internal fun DiagnosticLogContent(upFocusRequester: FocusRequester? = null) {
 
     LazyColumn(
         modifier = Modifier
-            .fillMaxWidth(0.88f)
+            .fillMaxWidth(if (compactUi) 1f else 0.88f)
             .fillMaxHeight(),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
@@ -455,65 +470,133 @@ private fun DiagnosticQrDialog(
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
         com.bili.tv.diagnostics.DiagnosticDialogWindow("DiagnosticLogContent:dialog1")
-        val dialogWindow = LocalWindowInfo.current
-        LaunchedEffect(dialogWindow.isWindowFocused) {
-            if (dialogWindow.isWindowFocused) requestFocusConfirmed(closeFocus, { closeFocused }, attempts = 8)
+        val dialogView = LocalView.current
+        val inputModeManager = LocalInputModeManager.current
+        var windowFocused by remember(dialogView) { mutableStateOf(dialogView.hasWindowFocus()) }
+        DisposableEffect(dialogView) {
+            val listener = android.view.ViewTreeObserver.OnWindowFocusChangeListener { windowFocused = it }
+            dialogView.viewTreeObserver.addOnWindowFocusChangeListener(listener)
+            windowFocused = dialogView.hasWindowFocus()
+            onDispose {
+                if (dialogView.viewTreeObserver.isAlive) {
+                    dialogView.viewTreeObserver.removeOnWindowFocusChangeListener(listener)
+                }
+            }
         }
-        Box(
+        LaunchedEffect(dialogView, windowFocused) {
+            if (windowFocused && inputModeManager.inputMode != InputMode.Touch) {
+                requestFocusConfirmed(closeFocus, { closeFocused }, attempts = 8)
+            }
+        }
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.78f)),
+                .background(Color.Black.copy(alpha = 0.78f))
+                .padding(16.dp),
             contentAlignment = Alignment.Center,
         ) {
-            Row(
-                modifier = Modifier
-                    .width(820.dp)
-                    .clip(RoundedCornerShape(24.dp))
-                    .background(Color(0xFF171D29))
-                    .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(24.dp))
-                    .padding(28.dp),
-                horizontalArrangement = Arrangement.spacedBy(28.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(430.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(Color.White),
-                    contentAlignment = Alignment.Center,
+            val stacked = maxWidth < 760.dp
+            val qrSize = if (stacked) (maxWidth - 72.dp).coerceIn(180.dp, 320.dp) else 430.dp
+            val cardModifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = if (stacked) 460.dp else 820.dp)
+                .clip(RoundedCornerShape(24.dp))
+                .background(Color(0xFF171D29))
+                .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(24.dp))
+                .padding(if (stacked) 20.dp else 28.dp)
+            if (stacked) {
+                Column(
+                    modifier = cardModifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(18.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    if (qrCode != null) {
-                        Image(
-                            bitmap = qrCode,
-                            contentDescription = "诊断日志二维码",
-                            modifier = Modifier.fillMaxSize(),
+                    Box(
+                        modifier = Modifier
+                            .size(qrSize)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(Color.White),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (qrCode != null) {
+                            Image(
+                                bitmap = qrCode,
+                                contentDescription = "诊断日志二维码",
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        } else {
+                            Text("二维码生成失败", color = Color(0xFF111827), fontSize = 17.sp)
+                        }
+                    }
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Text(
+                            text = "下载完整诊断包",
+                            color = Color.White,
+                            fontSize = 22.sp,
+                            fontWeight = FontWeight.Bold,
                         )
-                    } else {
-                        Text("二维码生成失败", color = Color(0xFF111827), fontSize = 17.sp)
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            text = "手机与电视连接同一局域网，扫码下载 ZIP 后发给开发者。链接 10 分钟有效；关闭此窗口或应用进入后台后立即失效。若网络隔离或扫码失败，可关闭窗口后选择上传日志。",
+                            color = BiliTextSecondary,
+                            fontSize = 14.sp,
+                            lineHeight = 20.sp,
+                        )
+                        Spacer(Modifier.height(16.dp))
+                        if (alternatives.size > 1) Text("其他网卡地址：\n" + alternatives.drop(1).joinToString("\n"), color = BiliTextSecondary, fontSize = 10.sp)
+                        FocusButton(
+                            text = "关闭",
+                            onClick = onDismiss,
+                            focusRequester = closeFocus,
+                            onFocusStateChanged = { closeFocused = it },
+                        )
                     }
                 }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "下载完整诊断包",
-                        color = Color.White,
-                        fontSize = 25.sp,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    Spacer(Modifier.height(12.dp))
-                    Text(
-                        text = "手机与电视连接同一局域网，扫码下载 ZIP 后发给开发者。链接 10 分钟有效；关闭此窗口或应用进入后台后立即失效。若网络隔离或扫码失败，可关闭窗口后选择上传日志。",
-                        color = BiliTextSecondary,
-                        fontSize = 15.sp,
-                        lineHeight = 22.sp,
-                    )
-                    Spacer(Modifier.height(24.dp))
-                    if (alternatives.size > 1) Text("其他网卡地址：\n" + alternatives.drop(1).joinToString("\n"), color = BiliTextSecondary, fontSize = 10.sp)
-                    FocusButton(
-                        text = "关闭",
-                        onClick = onDismiss,
-                        focusRequester = closeFocus,
-                        onFocusStateChanged = { closeFocused = it },
-                    )
+            } else {
+                Row(
+                    modifier = cardModifier,
+                    horizontalArrangement = Arrangement.spacedBy(28.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(qrSize)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(Color.White),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (qrCode != null) {
+                            Image(
+                                bitmap = qrCode,
+                                contentDescription = "诊断日志二维码",
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        } else {
+                            Text("二维码生成失败", color = Color(0xFF111827), fontSize = 17.sp)
+                        }
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "下载完整诊断包",
+                            color = Color.White,
+                            fontSize = 25.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Spacer(Modifier.height(12.dp))
+                        Text(
+                            text = "手机与电视连接同一局域网，扫码下载 ZIP 后发给开发者。链接 10 分钟有效；关闭此窗口或应用进入后台后立即失效。若网络隔离或扫码失败，可关闭窗口后选择上传日志。",
+                            color = BiliTextSecondary,
+                            fontSize = 15.sp,
+                            lineHeight = 22.sp,
+                        )
+                        Spacer(Modifier.height(24.dp))
+                        if (alternatives.size > 1) Text("其他网卡地址：\n" + alternatives.drop(1).joinToString("\n"), color = BiliTextSecondary, fontSize = 10.sp)
+                        FocusButton(
+                            text = "关闭",
+                            onClick = onDismiss,
+                            focusRequester = closeFocus,
+                            onFocusStateChanged = { closeFocused = it },
+                        )
+                    }
                 }
             }
         }
@@ -565,23 +648,31 @@ private fun DiagnosticConfirmDialog(title: String, message: String, onCancel: ()
                 })
             }
         }
-        Column(Modifier.width(540.dp).onPreviewKeyEvent { event ->
-            val target = when (event.key) {
-                Key.DirectionLeft -> cancelFocus
-                Key.DirectionRight -> confirmFocus
-                else -> null
-            }
-            if (target == null) false else {
-                if (event.type == KeyEventType.KeyDown) {
-                    inputModeManager.requestInputMode(InputMode.Keyboard)
-                    selectCancel = target === cancelFocus
-                    target.requestFocus()
-                    requestDialogFrame()
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .widthIn(max = 540.dp)
+                .onPreviewKeyEvent { event ->
+                    val target = when (event.key) {
+                        Key.DirectionLeft -> cancelFocus
+                        Key.DirectionRight -> confirmFocus
+                        else -> null
+                    }
+                    if (target == null) false else {
+                        if (event.type == KeyEventType.KeyDown) {
+                            inputModeManager.requestInputMode(InputMode.Keyboard)
+                            selectCancel = target === cancelFocus
+                            target.requestFocus()
+                            requestDialogFrame()
+                        }
+                        true // One direction press selects its real target, without a second focus search.
+                    }
                 }
-                true // One direction press selects its real target, without a second focus search.
-            }
-        }.background(BiliSurface, RoundedCornerShape(20.dp)).padding(24.dp),
-            verticalArrangement = Arrangement.spacedBy(20.dp)) {
+                .background(BiliSurface, RoundedCornerShape(20.dp))
+                .verticalScroll(rememberScrollState())
+                .padding(24.dp),
+            verticalArrangement = Arrangement.spacedBy(20.dp),
+        ) {
             Text(title, color = Color.White, fontSize = 22.sp)
             Text(message, color = BiliTextSecondary, fontSize = 15.sp)
             Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {

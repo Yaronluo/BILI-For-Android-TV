@@ -34,6 +34,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -49,6 +50,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -56,6 +58,8 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalInputModeManager
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -1253,19 +1257,6 @@ private fun Route.isRootRoute(): Boolean = when (this) {
 
 @Composable
 private fun FirstRunNoticeDialog(onAcknowledge: () -> Unit) {
-    val acknowledgeFocus = remember { FocusRequester() }
-    var acknowledgeFocused by remember { mutableStateOf(false) }
-    val scrollState = rememberScrollState()
-    val noticeScope = rememberCoroutineScope()
-
-    LaunchedEffect(Unit) {
-        requestFocusConfirmed(
-            requester = acknowledgeFocus,
-            isFocused = { acknowledgeFocused },
-            attempts = 60,
-        )
-    }
-
     Dialog(
         onDismissRequest = {},
         properties = DialogProperties(
@@ -1274,6 +1265,34 @@ private fun FirstRunNoticeDialog(onAcknowledge: () -> Unit) {
             usePlatformDefaultWidth = false,
         ),
     ) {
+        // Keep focus state and initial request inside the dialog's composition, after its own
+        // host window owns focus, so the requester is attached and touch launches do not spin.
+        val acknowledgeFocus = remember { FocusRequester() }
+        var acknowledgeFocused by remember { mutableStateOf(false) }
+        val scrollState = rememberScrollState()
+        val noticeScope = rememberCoroutineScope()
+        val dialogView = LocalView.current
+        val inputModeManager = LocalInputModeManager.current
+        var windowFocused by remember(dialogView) { mutableStateOf(dialogView.hasWindowFocus()) }
+        DisposableEffect(dialogView) {
+            val listener = android.view.ViewTreeObserver.OnWindowFocusChangeListener { windowFocused = it }
+            dialogView.viewTreeObserver.addOnWindowFocusChangeListener(listener)
+            windowFocused = dialogView.hasWindowFocus()
+            onDispose {
+                if (dialogView.viewTreeObserver.isAlive) {
+                    dialogView.viewTreeObserver.removeOnWindowFocusChangeListener(listener)
+                }
+            }
+        }
+        LaunchedEffect(dialogView, windowFocused) {
+            if (windowFocused && inputModeManager.inputMode != InputMode.Touch) {
+                requestFocusConfirmed(
+                    requester = acknowledgeFocus,
+                    isFocused = { acknowledgeFocused },
+                    attempts = 24,
+                )
+            }
+        }
         com.bili.tv.diagnostics.DiagnosticDialogWindow("BiliApp:dialog1")
         BoxWithConstraints(
             modifier = Modifier
@@ -1296,10 +1315,13 @@ private fun FirstRunNoticeDialog(onAcknowledge: () -> Unit) {
                     .height(dialogHeight)
                     .onPreviewKeyEvent { event ->
                         if (event.type == KeyEventType.KeyDown && event.key in setOf(Key.DirectionUp, Key.DirectionDown)) {
+                            if (!acknowledgeFocused) runCatching { acknowledgeFocus.requestFocus() }
                             noticeScope.launch {
                                 scrollState.scrollTo((scrollState.value + if (event.key == Key.DirectionDown) 140 else -140)
                                     .coerceIn(0, scrollState.maxValue))
                             }
+                        } else if (event.type == KeyEventType.KeyDown && event.key in setOf(Key.DirectionLeft, Key.DirectionRight) && !acknowledgeFocused) {
+                            runCatching { acknowledgeFocus.requestFocus() }
                         }
                         event.type == KeyEventType.KeyDown && event.key in setOf(
                             Key.DirectionUp,

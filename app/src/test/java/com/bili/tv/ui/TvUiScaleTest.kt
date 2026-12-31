@@ -31,6 +31,18 @@ class TvUiScaleTest {
     }
 
     @Test
+    fun `phone portrait clamps compact scale floor so text and dialogs stay readable`() {
+        val automatic = appUiDensityScale(411.4f, 914.3f, TvUiScale.AUTO, television = false)
+        assertTrue(useCompactUi(411.4f, 914.3f, television = false))
+        assertEquals(0.86f * 0.62f, automatic, 0.001f)
+        assertEquals(
+            automatic * 1.1f,
+            appUiDensityScale(411.4f, 914.3f, TvUiScale.LARGE, television = false),
+            0.001f,
+        )
+    }
+
+    @Test
     fun `large non television windows and invalid dimensions do not activate compact layout`() {
         assertFalse(useCompactUi(1280f, 800f, television = false))
         assertFalse(useCompactUi(0f, 360f, television = false))

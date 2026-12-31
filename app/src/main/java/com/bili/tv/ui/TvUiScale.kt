@@ -19,6 +19,9 @@ import com.bili.tv.data.TvUiScale
 private const val REFERENCE_WIDTH_DP = 960f
 private const val REFERENCE_HEIGHT_DP = 540f
 private const val REFERENCE_DENSITY_SCALE = 0.86f
+// Prevent portrait/narrow non-TV windows from collapsing text and controls below readable size
+// while preserving landscape phone scaling (e.g. 800x360 dp -> 360/540 = 0.667).
+private const val MIN_COMPACT_VIEWPORT_FACTOR = 0.62f
 
 // Default to the established TV layout for previews and isolated component hosts.
 internal val LocalCompactUi = staticCompositionLocalOf { false }
@@ -38,8 +41,10 @@ internal fun appUiDensityScale(
         return tvUiDensityScale(widthDp, heightDp, preference)
     }
     // Small landscape test devices also need the menus and player panels to fit vertically.
-    // Keep the original TV calculation intact, including its lower/upper bounds.
+    // Clamp narrow/portrait non-TV viewports so text stays legible, while keeping the original TV
+    // calculation intact.
     val factor = minOf(widthDp / REFERENCE_WIDTH_DP, heightDp / REFERENCE_HEIGHT_DP)
+        .coerceAtLeast(MIN_COMPACT_VIEWPORT_FACTOR)
     return REFERENCE_DENSITY_SCALE * factor * preference.multiplier
 }
 
