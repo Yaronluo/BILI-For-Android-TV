@@ -104,6 +104,47 @@ class Tests(unittest.TestCase):
         reopened=Store(self.store.path,b'test salt')
         self.assertEqual(reopened.report(self.query)['summary']['playbackRecoveredCount'],2)
 
+    def test_version_quality_install_priority_index_and_pure_resumed_issue_cleanup(self):
+        base_evidence=dict(build='a'*40+'-'+'b'*16,previousState=2,renderer='unknown',video='avc',audio='aac',timeout=0,live=False)
+        resumed=dict(base_evidence,recovery='resumed')
+        terminal=dict(base_evidence,recovery='unconfirmed')
+        # Single noisy device emits 20 HTTP 503 errors on 1.30.6; two devices emit 1 HTTP 403 each on 1.30.7.
+        noisy_device=str(uuid.uuid4())
+        self.ingest([event('playback',version='1.30.6',attempts=1,failures=1)] +
+                    [event('playback_error',version='1.30.6',httpStatus=503,evidence=terminal) for _ in range(20)], noisy_device)
+        for _ in range(2):
+            dev=str(uuid.uuid4())
+            self.ingest([event('playback',version='1.30.7',attempts=1,failures=0),
+                         event('playback_error',version='1.30.7',httpStatus=403,evidence=terminal),
+                         event('playback_error',version='1.30.7',httpStatus=504,evidence=resumed)], dev)
+        # Simulate legacy auto-created untouched pending issue for pure-resumed 504 + touched issue with note.
+        report_before=self.store.report(self.query)
+        fp504=next(g['fingerprint'] for g in report_before['playbackErrorGroups'] if g['httpStatus']==504)
+        with self.store.connect() as db:
+            db.execute("INSERT OR REPLACE INTO issues VALUES (?,?, 'pending','playback','normal','','','2026-12-30T00:00:00+00:00',0)",
+                       ('debug:'+fp504,'debug'))
+        reopened=Store(self.store.path,b'test salt')
+        report=reopened.report(self.query)
+        # Error groups prioritize installs DESC so 2-device 403 ranks above 1-device 503.
+        self.assertEqual(report['playbackErrorGroups'][0]['httpStatus'],403)
+        self.assertEqual(report['playbackErrorGroups'][0]['installs'],2)
+        self.assertEqual(report['playbackErrorGroups'][1]['httpStatus'],503)
+        self.assertEqual(report['playbackErrorGroups'][1]['installs'],1)
+        # Untouched pure-resumed pending issue was cleaned up on startup.
+        self.assertIsNone(next(g['issue'] for g in report['playbackErrorGroups'] if g['httpStatus']==504))
+        # Version quality table is sorted newest-first and aggregates both daily and effective/resumed errors.
+        vq=report['versionQuality']
+        self.assertEqual([r['version'] for r in vq],['1.30.7','1.30.6'])
+        self.assertEqual(vq[0]['devices'],2)
+        self.assertEqual(vq[0]['effectiveErrors'],2)
+        self.assertEqual(vq[0]['resumedErrors'],2)
+        self.assertEqual(vq[1]['effectiveErrors'],20)
+        self.assertEqual(vq[1]['failures'],1)
+        # Verify sample-cap index exists.
+        with reopened.connect() as db:
+            indexes={r[1] for r in db.execute('PRAGMA index_list(playback_errors)')}
+            self.assertIn('playback_error_sample_cap', indexes)
+
     def test_legacy_fingerprints_counts_and_issue_notes_are_preserved(self):
         self.ingest([event('playback_error')])
         original=self.store.report(self.query)['playbackErrorGroups'][0]['fingerprint']
@@ -274,10 +315,13 @@ class Tests(unittest.TestCase):
 
     def test_channel_badges_are_total_installs_not_today_or_filter_results(self):
         self.ingest([event(day=today()-timedelta(days=1))])
-        report=self.store.report(dict(channel=['debug'],brand=['Missing']))
-        self.assertEqual(report['summary']['dau'],0)
-        self.assertEqual(report['meta']['channelCounts']['debug'],1)
-        self.assertEqual(report['meta']['channelCounts']['production'],0)
+        unfiltered=self.store.report(dict(channel=['debug']))
+        self.assertEqual(unfiltered['summary']['dau'],0)
+        self.assertEqual(unfiltered['meta']['channelCounts']['debug'],1)
+        self.assertEqual(unfiltered['meta']['channelCounts']['production'],0)
+        filtered=self.store.report(dict(channel=['debug'],brand=['Missing']))
+        self.assertEqual(filtered['summary']['dau'],0)
+        self.assertEqual(filtered['meta']['channelCounts']['debug'],0)
 
     def test_receiving_metadata_filters_and_duplicates(self):
         first = event()
@@ -334,7 +378,7 @@ class Tests(unittest.TestCase):
         self.assertEqual(physical['meta']['channelCounts']['debug'],1)
         scoped=self.store.report(dict(channel=['beta'],environment=['emulator'],model=['missing']))
         self.assertEqual(scoped['summary']['periodActive'],0)
-        self.assertEqual(scoped['summary']['total'],1)
+        self.assertEqual(scoped['summary']['total'],0)
         self.assertEqual(self.store.report(dict(channel=['beta']))['summary']['total'],2)
         with self.assertRaises(ValueError):
             self.store.report(dict(environment=['invented']))

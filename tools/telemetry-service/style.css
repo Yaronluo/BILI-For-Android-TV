@@ -506,8 +506,17 @@ body:not(.authenticated) #message {
 .heading-actions {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
 }
+
+.heading-actions label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+#version { max-width: 300px; }
 
 /* ============================================================== 按钮 */
 .button,
@@ -1090,6 +1099,9 @@ progress::-moz-progress-bar {
   border: 1px solid var(--line);
   border-radius: var(--r-md);
 }
+
+#http567-groups { overflow-x: auto; }
+#http567-samples > details > summary { display: flex; flex-direction: column; gap: 6px; }
 
 table {
   width: 100%;

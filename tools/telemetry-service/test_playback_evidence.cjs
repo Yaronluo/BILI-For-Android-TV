@@ -30,18 +30,19 @@ test('playback details filter recovered records by default and render accurate t
     data: { summary: {playbackErrorCount: 2, playbackErrorInstalls: 1, playbackRecoveredCount: 1},
       playbackErrors: [legacyRow, terminalRow, recoveredRow],
       playbackErrorGroups:[
-        {...legacyRow,count:1,installs:1,resumedCount:0,httpStatus:403,fingerprintVersion:1,issue:{status:'pending'}},
-        {...terminalRow,count:1,installs:1,resumedCount:0,httpStatus:504,fingerprintVersion:2,issue:{status:'pending'}},
+        {...legacyRow,count:1,installs:5,resumedCount:0,httpStatus:403,fingerprintVersion:1,issue:{status:'pending'}},
+        {...terminalRow,count:120,installs:1,resumedCount:0,httpStatus:504,fingerprintVersion:2,issue:{status:'pending'}},
         {...recoveredRow,count:0,installs:0,resumedCount:1,httpStatus:503,fingerprintVersion:2,issue:null}] } };
   const script = readFileSync(join(__dirname, 'app.js'), 'utf8');
-  vm.runInNewContext(script.slice(script.indexOf('function renderPlaybackErrors()'), script.indexOf('function renderReceiving()')), context);
+  vm.runInNewContext(script.slice(script.indexOf('function renderPlaybackErrors()'), script.indexOf('function renderHttp567()')), context);
 
-  // Default view hides recovered records and pure-recovered groups.
+  // Default view hides recovered records and pure-recovered groups, sorted by installs DESC.
   context.renderPlaybackErrors();
   assert.match($('playback-error-count').textContent, /有效错误 2 条/);
   assert.match($('playback-error-count').textContent, /另有 1 条已自动恢复记录已过滤/);
-  assert.match($('playback-error-groups').textContent, /HTTP 403/);
-  assert.match($('playback-error-groups').textContent, /HTTP 504/);
+  assert.match($('playback-error-groups').children[0].textContent, /HTTP 403/);
+  assert.match($('playback-error-groups').children[1].textContent, /HTTP 504/);
+  assert.match($('playback-error-groups').children[1].textContent, /单设备集中/);
   assert.doesNotMatch($('playback-error-groups').textContent, /HTTP 503/);
   assert.match($('playback-error-groups').textContent, /旧归类/);
   assert.equal($('playback-errors').children.length, 2);
@@ -50,6 +51,12 @@ test('playback details filter recovered records by default and render accurate t
   assert.match($('playback-errors').textContent, /终态播放失败/);
   assert.doesNotMatch($('playback-errors').textContent, /verified-build/);
   assert.doesNotMatch($('playback-errors').textContent, /undefined/);
+
+  // Switching sort to count puts high-count single-device group first.
+  $('error-sort').value = 'count';
+  context.renderPlaybackErrors();
+  assert.match($('playback-error-groups').children[0].textContent, /HTTP 504/);
+  $('error-sort').value = 'installs';
 
   // Enabling the toggle shows recovered records and groups with clear labels.
   $('error-include-recovered').checked = true;

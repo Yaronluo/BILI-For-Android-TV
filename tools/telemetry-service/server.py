@@ -20,7 +20,9 @@ from http.cookies import SimpleCookie
 from auth import AccountAuth
 from backup import clear_live_presence
 from pathlib import Path
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, urlsplit, urlencode
+from release_versions import ReleaseVersions, version_key
+from http567 import validate as validate_http567
 from governance import AdmissionError, WindowGuard, initialize, reception, quota, issue, update_issue, version_at_least
 
 UTC = timezone.utc
@@ -104,7 +106,7 @@ def playback_fingerprint(e):
 
 def validate_evidence(e):
     keys = {'build', 'previousState', 'renderer', 'video', 'audio', 'timeout', 'live', 'recovery'}
-    if not isinstance(e, dict) or set(e) != keys:
+    if not isinstance(e, dict) or not keys <= set(e) or set(e) - keys - {'http567'}:
         raise ValueError('invalid playback evidence fields')
     if not isinstance(e['build'], str) or not re.fullmatch(r'[0-9a-f]{40}-[0-9a-f]{16}', e['build']):
         raise ValueError('invalid build')
@@ -116,6 +118,8 @@ def validate_evidence(e):
         raise ValueError('invalid audio')
     if type(e['live']) is not bool or e['recovery'] not in ('resumed', 'unconfirmed'):
         raise ValueError('invalid recovery')
+    if 'http567' in e:
+        validate_http567(e['http567'])
 
 
 def validate(body, now=None):
@@ -162,6 +166,8 @@ def validate(body, now=None):
                 raise ValueError('invalid playback totals')
         elif kind == 'playback_error':
             if 'evidence' in e: validate_evidence(e['evidence'])
+            if 'http567' in e.get('evidence', {}) and e['httpStatus'] != 567:
+                raise ValueError('HTTP567 evidence on unrelated error')
             code = integer(e['code'],1_000_000)
             if e['category'] != error_category(code):
                 raise ValueError('invalid category')
@@ -193,8 +199,9 @@ def validate(body, now=None):
 
 
 class Store:
-    def __init__(self, path, salt):
+    def __init__(self, path, salt, releases=None):
         self.path, self.salt = str(path), salt
+        self.releases = releases or ReleaseVersions()
         self.guard = WindowGuard()
         self.rejected_counts, self.rejected_lock, self.rejected_flushed = {}, threading.Lock(), 0
         with self.connect() as db:
@@ -233,6 +240,7 @@ class Store:
                 frames TEXT,http_status INTEGER,elapsed_ms INTEGER,state INTEGER,play_when_ready INTEGER,first_frame INTEGER,
                 fingerprint TEXT,PRIMARY KEY(id,event))''')
             db.execute('CREATE INDEX IF NOT EXISTS playback_error_time ON playback_errors(day,channel,environment)')
+            db.execute('CREATE INDEX IF NOT EXISTS playback_error_sample_cap ON playback_errors(id,channel,day,fingerprint)')
             # Keep the original positional INSERT contract intact for a code rollback.
             db.execute('''CREATE TABLE IF NOT EXISTS playback_error_evidence (
                 id TEXT,event TEXT,evidence TEXT NOT NULL,PRIMARY KEY(id,event))''')
@@ -249,6 +257,21 @@ class Store:
                 FROM playback_errors p JOIN playback_error_evidence e ON e.id=p.id AND e.event=p.event
                 WHERE e.evidence LIKE '%"recovery": "resumed"%' OR e.evidence LIKE '%"recovery":"resumed"%'
                 GROUP BY p.day,p.id,p.version,p.android,p.brand,p.model,p.channel,p.environment,p.fingerprint''')
+            # Clean up untouched auto-created pending issues that only ever had recovered transient samples.
+            db.execute('''DELETE FROM issues
+                WHERE status='pending' AND note='' AND fix_version='' AND category='playback'
+                  AND key NOT LIKE '%:crash:%'
+                  AND NOT EXISTS (SELECT 1 FROM issue_history h WHERE h.issue=issues.key)
+                  AND EXISTS (SELECT 1 FROM error_resumed_counts r WHERE r.channel || ':' || r.fingerprint = issues.key)
+                  AND NOT EXISTS (
+                      SELECT 1 FROM error_counts c
+                      LEFT JOIN error_resumed_counts r
+                        ON r.day=c.day AND r.id=c.id AND r.version=c.version AND r.android=c.android
+                       AND r.brand=c.brand AND r.model=c.model AND r.channel=c.channel
+                       AND r.environment=c.environment AND r.fingerprint=c.fingerprint
+                      WHERE c.channel || ':' || c.fingerprint = issues.key
+                        AND c.count > coalesce(r.count, 0)
+                  )''')
 
     def migrate_dimensions(self, db):
         db.execute('BEGIN IMMEDIATE')
@@ -390,7 +413,8 @@ class Store:
                     fingerprint = playback_fingerprint(e)
                     db.execute('INSERT OR IGNORE INTO error_group_metadata VALUES (?,?,2)', (fingerprint,e['httpStatus']))
                     occurred = datetime.fromtimestamp(e['occurredAt']/1000,UTC).isoformat()
-                    is_resumed = e.get('evidence', {}).get('recovery') == 'resumed'
+                    evidence = dict(e.get('evidence', {}))
+                    is_resumed = evidence.get('recovery') == 'resumed'
                     db.execute('''INSERT INTO error_counts VALUES (?,?,?,?,?,?,?,?,?,?,?,?,1,?)
                         ON CONFLICT DO UPDATE SET count=count+1,last_seen=max(last_seen,excluded.last_seen)''',
                         dims+(fingerprint,e['code'],e['category'],e['exception'],occurred))
@@ -404,30 +428,37 @@ class Store:
                         if case['status']=='resolved' and case['fix_version'] and version_at_least(e['version'],case['fix_version']):
                             db.execute("UPDATE issues SET status='pending',updated=?,revision=revision+1 WHERE key=?",(datetime.now(UTC).isoformat(),key))
                             db.execute('INSERT INTO issue_history VALUES (?,?,?,?)',(key,datetime.now(UTC).isoformat(),'system','疑似复发：修复版本或更新版本再次上报'))
-                    if is_resumed:
-                        resumed_samples = db.execute('''SELECT count(*) FROM playback_errors p
-                            JOIN playback_error_evidence ev ON ev.id=p.id AND ev.event=p.event
-                            WHERE p.id=? AND p.channel=? AND p.day=? AND p.fingerprint=?
-                            AND (ev.evidence LIKE '%"recovery": "resumed"%' OR ev.evidence LIKE '%"recovery":"resumed"%')''',
-                            (identity,e['channel'],e['day'],fingerprint)).fetchone()[0]
-                        if resumed_samples >= 2:
-                            continue
-                    else:
-                        effective_samples = db.execute('''SELECT count(*) FROM playback_errors p
-                            LEFT JOIN playback_error_evidence ev ON ev.id=p.id AND ev.event=p.event
-                            WHERE p.id=? AND p.channel=? AND p.day=? AND p.fingerprint=?
-                            AND (ev.evidence IS NULL OR (ev.evidence NOT LIKE '%"recovery": "resumed"%' AND ev.evidence NOT LIKE '%"recovery":"resumed"%'))''',
-                            (identity,e['channel'],e['day'],fingerprint)).fetchone()[0]
-                        if effective_samples >= 5:
-                            continue
+                    if 'http567' in evidence:
+                        used = sum('http567' in json.loads(r[0]) for r in db.execute('''SELECT e.evidence
+                            FROM playback_error_evidence e JOIN playback_errors p ON p.id=e.id AND p.event=e.event
+                            WHERE p.id=? AND p.channel=? AND p.day=?''', (identity, e['channel'], e['day'])))
+                        if used >= 3:
+                            evidence.pop('http567')
+                    if 'http567' not in evidence:
+                        if is_resumed:
+                            resumed_samples = db.execute('''SELECT count(*) FROM playback_errors p
+                                JOIN playback_error_evidence ev ON ev.id=p.id AND ev.event=p.event
+                                WHERE p.id=? AND p.channel=? AND p.day=? AND p.fingerprint=?
+                                AND (ev.evidence LIKE '%"recovery": "resumed"%' OR ev.evidence LIKE '%"recovery":"resumed"%')''',
+                                (identity,e['channel'],e['day'],fingerprint)).fetchone()[0]
+                            if resumed_samples >= 2:
+                                continue
+                        else:
+                            effective_samples = db.execute('''SELECT count(*) FROM playback_errors p
+                                LEFT JOIN playback_error_evidence ev ON ev.id=p.id AND ev.event=p.event
+                                WHERE p.id=? AND p.channel=? AND p.day=? AND p.fingerprint=?
+                                AND (ev.evidence IS NULL OR (ev.evidence NOT LIKE '%"recovery": "resumed"%' AND ev.evidence NOT LIKE '%"recovery":"resumed"%'))''',
+                                (identity,e['channel'],e['day'],fingerprint)).fetchone()[0]
+                            if effective_samples >= 5:
+                                continue
                     db.execute('''INSERT INTO playback_errors VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
                         (e['id'],identity,e['day'],e['version'],e['android'],e['brand'],e['model'],e['channel'],e['environment'],
                          datetime.fromtimestamp(e['occurredAt']/1000,UTC).isoformat(),datetime.now(UTC).isoformat(),
                          e['playbackId'],e['code'],e['category'],e['exception'],json.dumps(e['frames']),e['httpStatus'],
                          e['elapsedMs'],e['state'],int(e['playWhenReady']),int(e['firstFrame']),fingerprint))
-                    if 'evidence' in e:
+                    if evidence:
                         db.execute('INSERT INTO playback_error_evidence VALUES (?,?,?)',
-                            (identity,e['id'],json.dumps(e['evidence'])))
+                            (identity,e['id'],json.dumps(evidence)))
 
     def heartbeat(self, body, now=None):
         body = validate_heartbeat(body)
@@ -443,7 +474,27 @@ class Store:
             db.execute('''INSERT OR REPLACE INTO presence VALUES (?,?,?,?,?,?,?,?)''',
                 (identity,now,body['channel'],body['environment'],body['version'],body['android'],body['brand'],body['model']))
 
+    def versions(self):
+        with self.connect() as db:
+            rows = db.execute('SELECT channel,version FROM daily UNION SELECT channel,version FROM presence UNION SELECT channel,version FROM receipts WHERE version IS NOT NULL').fetchall()
+        options = {c: sorted({r['version'] for r in rows if r['channel'] == c},
+                             key=lambda v: (version_key(v), v), reverse=True) for c in CHANNELS}
+        if self.releases.production and self.releases.production not in options['production']:
+            options['production'].insert(0, self.releases.production)
+        latest = {c: next((v for v in options[c] if version_key(v)), '') for c in CHANNELS}
+        # Published releases are authoritative; untrusted or future event versions cannot replace them.
+        latest['production'] = self.releases.production
+        return options, latest
+
+    def version_query(self, query, latest=None):
+        result = dict(query)
+        if query.get('version', [''])[0] == 'latest':
+            latest = latest or self.versions()[1]
+            result['version'] = [latest.get(query.get('channel', ['production'])[0]) or '__latest_unavailable__']
+        return result
+
     def online(self, query, now=None):
+        query = self.version_query(query)
         now = time.time() if now is None else now
         channel = query.get('channel',['production'])[0]
         environment = query.get('environment',[''])[0]
@@ -503,6 +554,9 @@ class Store:
                 (channel, cutoff, min(total - target, INSTALL_RECYCLE_BATCH)))
 
     def report(self, query):
+        requested_version = query.get('version', [''])[0]
+        version_options, latest_versions = self.versions()
+        query = self.version_query(query, latest_versions)
         self.rejected('unknown',None,True)
         end = date.fromisoformat(query.get('end', [today().isoformat()])[0])
         start = date.fromisoformat(query.get('start', [(end - timedelta(days=29)).isoformat()])[0])
@@ -530,7 +584,9 @@ class Store:
                 coalesce(sum(firstFrames),0) firstFrames,coalesce(sum(firstFrameMs),0) firstFrameMs,
                 coalesce(sum(playingMs),0) playingMs,coalesce(sum(bufferMs),0) bufferMs {scoped} AND day BETWEEN ? AND ?''', args + [start.isoformat(), end.isoformat()])[0]
             summary.update(dau=active(1), wau=active(7), mau=active(30),
-                           total=db.execute("SELECT count(DISTINCT id) FROM install_dimensions WHERE channel=? AND (channel || ':' || id) NOT IN (SELECT channel || ':' || identity FROM exclusions WHERE excluded=1)" +
+                           total=db.execute(f'SELECT count(DISTINCT id) {scoped}', args).fetchone()[0]
+                           if any(query.get(k, [''])[0] for k in ('version', 'brand', 'model', 'android')) else
+                           db.execute("SELECT count(DISTINCT id) FROM install_dimensions WHERE channel=? AND (channel || ':' || id) NOT IN (SELECT channel || ':' || identity FROM exclusions WHERE excluded=1)" +
                                (' AND environment=?' if environment else ''), [channel] + ([environment] if environment else [])).fetchone()[0])
             period_args = args + [str(start), str(end)]
             summary['periodActive'] = db.execute(f'SELECT count(DISTINCT id) {scoped} AND day BETWEEN ? AND ?', period_args).fetchone()[0]
@@ -551,7 +607,7 @@ class Store:
             effective_cte = f'''WITH scoped_errors AS (SELECT * FROM error_counts WHERE {where} AND day BETWEEN ? AND ?),
                 scoped_resumed AS (SELECT * FROM error_resumed_counts WHERE {where} AND day BETWEEN ? AND ?),
                 effective AS (
-                    SELECT c.id,c.fingerprint,c.code,c.category,c.exception,c.last_seen,
+                    SELECT c.id,c.version,c.fingerprint,c.code,c.category,c.exception,c.last_seen,
                         max(0, c.count - coalesce(r.count, 0)) effective_count,
                         coalesce(r.count, 0) resumed_count
                     FROM scoped_errors c
@@ -578,6 +634,26 @@ class Store:
             for error in playback_errors:
                 error['frames'] = json.loads(error['frames'])
                 error['evidence'] = json.loads(error['evidence'])
+            # Query sampled diagnostics independently of the most recent 100 ordinary errors.
+            diagnostic_scope = f'''WITH samples AS (SELECT *,
+                (SELECT evidence FROM playback_error_evidence e WHERE e.id=playback_errors.id AND e.event=playback_errors.event) evidence
+                {error_where} AND http_status=567), diagnostics AS (
+                SELECT * FROM samples WHERE json_type(evidence,'$.http567')='object')'''
+            http567_summary = rows(diagnostic_scope + ' SELECT count(*) samples,count(DISTINCT id) installs FROM diagnostics', period_args)[0]
+            http567_groups = rows(diagnostic_scope + ''' SELECT
+                json_extract(evidence,'$.http567.failure.cdn') cdn,
+                json_extract(evidence,'$.http567.failure.track') track,
+                json_extract(evidence,'$.http567.failure.phase') phase,
+                json_extract(evidence,'$.http567.failure.protocol') protocol,
+                json_extract(evidence,'$.http567.failure.range') range_request,
+                json_extract(evidence,'$.http567.outcome') outcome,
+                count(*) samples,count(DISTINCT id) installs FROM diagnostics
+                GROUP BY cdn,track,phase,protocol,range_request,outcome ORDER BY samples DESC LIMIT 30''', period_args)
+            http567_samples = rows(diagnostic_scope + ''' SELECT event,occurred_at,version,brand,model,
+                json_extract(evidence,'$.http567') diagnostic FROM diagnostics
+                ORDER BY occurred_at DESC,received_at DESC,event DESC LIMIT 50''', period_args)
+            for sample in http567_samples:
+                sample['diagnostic'] = json.loads(sample['diagnostic'])
             error_groups = rows(f'''{effective_cte}
                 SELECT code,category,exception,fingerprint,
                     sum(effective_count) count,
@@ -586,7 +662,37 @@ class Store:
                     max(last_seen) last_seen
                 FROM effective
                 GROUP BY code,category,exception,fingerprint
-                ORDER BY count DESC,resumedCount DESC,last_seen DESC LIMIT 30''',period_args + period_args)
+                ORDER BY installs DESC,count DESC,resumedCount DESC,last_seen DESC LIMIT 30''',period_args + period_args)
+            version_daily = {r['version']: r for r in rows(f'''SELECT version, count(DISTINCT id) devices,
+                coalesce(sum(attempts),0) attempts, coalesce(sum(failures),0) failures,
+                coalesce(sum(firstFrames),0) firstFrames, coalesce(sum(firstFrameMs),0) firstFrameMs,
+                coalesce(sum(playingMs),0) playingMs, coalesce(sum(bufferMs),0) bufferMs
+                {scoped} AND day BETWEEN ? AND ? GROUP BY version''', period_args)}
+            version_errors = {r['version']: r for r in rows(f'''{effective_cte}
+                SELECT version,
+                    coalesce(sum(effective_count),0) effectiveErrors,
+                    count(DISTINCT CASE WHEN effective_count>0 THEN id END) errorInstalls,
+                    coalesce(sum(resumed_count),0) resumedErrors
+                FROM effective GROUP BY version''', period_args + period_args)}
+            version_quality = []
+            for ver in sorted(set(version_daily) | set(version_errors),
+                              key=lambda v: (version_key(v), version_daily.get(v, {}).get('devices', 0), v),
+                              reverse=True)[:30]:
+                d = version_daily.get(ver, {})
+                er = version_errors.get(ver, {})
+                version_quality.append(dict(
+                    version=ver,
+                    devices=d.get('devices', 0),
+                    attempts=d.get('attempts', 0),
+                    failures=d.get('failures', 0),
+                    firstFrames=d.get('firstFrames', 0),
+                    firstFrameMs=d.get('firstFrameMs', 0),
+                    playingMs=d.get('playingMs', 0),
+                    bufferMs=d.get('bufferMs', 0),
+                    effectiveErrors=er.get('effectiveErrors', 0),
+                    errorInstalls=er.get('errorInstalls', 0),
+                    resumedErrors=er.get('resumedErrors', 0),
+                ))
             for group in error_groups:
                 meta = db.execute('SELECT http_status,version FROM error_group_metadata WHERE fingerprint=?', (group['fingerprint'],)).fetchone()
                 group['httpStatus'] = meta[0] if meta else 0
@@ -615,8 +721,23 @@ class Store:
                 retention.append(dict(days=offset, **result))
             options = {key: [r[0] for r in db.execute(f"SELECT DISTINCT {key} FROM daily WHERE channel=? AND (channel || ':' || id) NOT IN (SELECT channel || ':' || identity FROM exclusions WHERE excluded=1) AND day BETWEEN ? AND ? ORDER BY {key} LIMIT 200",
                 (channel, str(start), str(end)))] for key in ('version','android','brand','model')}
-            channel_counts = {c: db.execute("SELECT count(DISTINCT id) FROM install_dimensions WHERE channel=? AND (channel || ':' || id) NOT IN (SELECT channel || ':' || identity FROM exclusions WHERE excluded=1)" +
-                (' AND environment=?' if environment else ''), [c] + ([environment] if environment else [])).fetchone()[0] for c in CHANNELS}
+            options['version'] = version_options[channel]
+            channel_counts = {}
+            for c in CHANNELS:
+                badge_query = dict(query, channel=[c])
+                if requested_version == 'latest':
+                    badge_query['version'] = [latest_versions[c] or '__latest_unavailable__']
+                badge_where = "channel=? AND (channel || ':' || id) NOT IN (SELECT channel || ':' || identity FROM exclusions WHERE excluded=1)"
+                badge_args = [c]
+                for key in ('version', 'brand', 'model', 'android', 'environment'):
+                    if badge_query.get(key, [''])[0]:
+                        badge_where += f' AND {key}=?'
+                        badge_args.append(badge_query[key][0])
+                if any(badge_query.get(k, [''])[0] for k in ('version', 'brand', 'model', 'android')):
+                    channel_counts[c] = db.execute(f'SELECT count(DISTINCT id) FROM daily WHERE {badge_where}', badge_args).fetchone()[0]
+                else:
+                    channel_counts[c] = db.execute("SELECT count(DISTINCT id) FROM install_dimensions WHERE channel=? AND (channel || ':' || id) NOT IN (SELECT channel || ':' || identity FROM exclusions WHERE excluded=1)" +
+                        (' AND environment=?' if environment else ''), [c] + ([environment] if environment else [])).fetchone()[0]
             recent = rows(f'''SELECT id private_identity,event,channel,received_at,day,kind,version,android,brand,model,environment FROM receipts
                 WHERE {where} AND day BETWEEN ? AND ? AND received_at IS NOT NULL ORDER BY received_at DESC LIMIT 50''', period_args)
             for receipt in recent:
@@ -627,10 +748,13 @@ class Store:
             backups = sorted((Path(self.path).parent/'backups').glob('*.sqlite3'))
             backup = datetime.fromtimestamp(backups[-1].stat().st_mtime, UTC).isoformat() if backups else None
             return dict(start=str(start), end=str(end), channel=channel, environment=environment, summary=summary, trend=trend, groups=groups, crashes=crashes,
-                playbackErrors=playback_errors,playbackErrorGroups=error_groups,
+                playbackErrors=playback_errors,playbackErrorGroups=error_groups,versionQuality=version_quality,
+                http567Summary=http567_summary,http567Groups=http567_groups,http567Samples=http567_samples,
                 retention=retention, options=options, recent=recent, hourly=hourly,
                 meta=dict(serverTime=datetime.now(UTC).isoformat(), lastReceived=last_received, channelCounts=channel_counts,
-                          lastBackup=backup, detailDays=90, summaryDays=400),
+                          lastBackup=backup, detailDays=90, summaryDays=400,
+                          latestVersion=latest_versions[channel], latestVersions=latest_versions,
+                          version=query.get('version', [''])[0], versionMode='latest' if requested_version == 'latest' else 'manual'),
                         governance=dict(reception=rows("SELECT channel,reason,sum(count) count FROM reception WHERE channel IN (?,'unknown') AND minute>=? GROUP BY channel,reason",
                             (channel,(datetime.now(UTC)-timedelta(hours=24)).isoformat()[:16])),
                             exclusions=rows('SELECT event,reason FROM exclusions WHERE channel=? AND excluded=1 LIMIT 100',(channel,))))
@@ -836,7 +960,7 @@ def handler(store, admin_token, admin=False, auth=None):
                     store.heartbeat(body)
                 else:
                     store.ingest(body)
-                self.reply(200, {'accepted': True, 'playbackEvidence': 2})
+                self.reply(200, {'accepted': True, 'playbackEvidence': 2, 'http567Evidence': 1})
             except AdmissionError as error:
                 store.rejected(reported_channel,error.reason)
                 self.reply(error.status,{'error':error.reason,'retryAfter':error.retry})
@@ -916,6 +1040,7 @@ def handler(store, admin_token, admin=False, auth=None):
                 return self.auth_reply(200 if user else 401,{'username':user} if user else {'error':'请先登录控制台'})
             assets = {'/': ('index.html', 'text/html; charset=utf-8'), '/app.js': ('app.js', 'text/javascript; charset=utf-8'), '/style.css': ('style.css', 'text/css; charset=utf-8'), '/console.css': ('console.css','text/css; charset=utf-8')}
             assets['/report-format.js'] = ('report-format.js', 'text/javascript; charset=utf-8')
+            assets['/http567.js'] = ('http567.js', 'text/javascript; charset=utf-8')
             assets['/management.js'] = ('management.js', 'text/javascript; charset=utf-8')
             if url.path in assets:
                 name, mime = assets[url.path]
@@ -929,12 +1054,21 @@ def handler(store, admin_token, admin=False, auth=None):
                     return self.reply(200,store.online(parse_qs(url.query)))
                 except (ValueError,TypeError):
                     return self.reply(400,{'error':'渠道或设备筛选无效'})
+            if url.path == '/api/versions':
+                options, latest = store.versions()
+                return self.reply(200, dict(options=options, latest=latest))
             if url.path=='/api/issues':
                 with store.connect() as db:
                     keys=[r[0] for r in db.execute('SELECT key FROM issues ORDER BY updated DESC LIMIT 200')]
                     return self.reply(200,[issue(db,key,'unknown') for key in keys])
             if re.fullmatch(r'/api/diagnostics/reports(?:/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}(?:/(?:file|content))?)?', url.path):
-                return self.diagnostic_report(url.path.removeprefix('/api/diagnostics')+('?' + url.query if url.query else ''))
+                parameters = parse_qs(url.query)
+                if parameters.get('version', [''])[0] == 'latest' and not parameters.get('channel', [''])[0]:
+                    parameters.pop('version')
+                    parameters['latestVersions'] = [json.dumps(store.versions()[1])]
+                else:
+                    parameters = store.version_query(parameters)
+                return self.diagnostic_report(url.path.removeprefix('/api/diagnostics')+('?' + urlencode(parameters, doseq=True) if parameters else ''))
             if url.path=='/api/diagnostics/storage':
                 return self.diagnostic_report('/storage')
             if url.path not in ('/api/report', '/api/export.csv'):
@@ -1034,7 +1168,14 @@ def main():
                 f.write(secrets.token_hex(32))
         return path.read_text().strip()
     token = secret('admin-token')
-    store = Store(directory / 'telemetry.sqlite3', secret('identity-salt').encode())
+    releases = ReleaseVersions(directory / 'latest-release.json')
+    releases.refresh()
+    def refresh_releases():
+        while True:
+            time.sleep(300)
+            releases.refresh()
+    threading.Thread(target=refresh_releases, daemon=True).start()
+    store = Store(directory / 'telemetry.sqlite3', secret('identity-salt').encode(), releases)
     store.maintain()
     def maintenance():
         while True:

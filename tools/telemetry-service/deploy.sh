@@ -14,7 +14,7 @@ if ! id bili-telemetry >/dev/null 2>&1; then
 fi
 sudo -n install -d -m 0755 /opt/bili-telemetry
 sudo -n install -d -m 0700 -o bili-telemetry -g bili-telemetry /var/lib/bili-telemetry
-for file in server.py governance.py auth.py index.html app.js management.js report-format.js style.css console.css backup.py; do
+for file in server.py governance.py auth.py backup.py http567.py release_versions.py index.html app.js management.js report-format.js http567.js style.css console.css; do
     sudo -n install -m 0644 "$file" "/opt/bili-telemetry/$file"
 done
 printf 'BILI_DATA=/var/lib/bili-telemetry\nBILI_ADMIN_HOST=%s\n' "$BILI_ADMIN_HOST" | sudo -n tee /etc/bili-telemetry.env >/dev/null

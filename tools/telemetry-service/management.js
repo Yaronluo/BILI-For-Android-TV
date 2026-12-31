@@ -33,7 +33,7 @@ const reasonLabels = {
   capacity: "存储不足",
 };
 let diagnosticOffset = 0,
-  diagnosticChannel = "",
+  diagnosticChannel = saved.diagnosticChannel === "" || saved.diagnosticChannel in channelNames ? saved.diagnosticChannel : "production",
   diagnosticStatus = "",
   diagnosticCategory = "",
   diagnosticPriority = "",
@@ -344,14 +344,14 @@ function renderGovernance() {
   health.append(
     el(
       "p",
-      `当前渠道有 ${data.governance.exclusions.length} 台设备被排除。受限数据不代表完整使用情况；Beta、Debug 与正式版分别统计。`,
+      `当前渠道全部版本共有 ${data.governance.exclusions.length} 台设备被排除。受限数据不代表完整使用情况；Beta、Debug 与正式版分别统计。`,
       "muted",
     ),
   );
   const receiving = governancePanel(
     "view-receiving",
     "admission-summary",
-    "近24小时接收处理",
+    "近24小时接收保护（渠道全部版本）",
   );
   const grid = el("div", undefined, "governance-counters");
   for (const r of data.governance.reception)
@@ -446,7 +446,7 @@ async function loadStorage() {
       )
     ).json();
     const host = $("diagnostic-storage");
-    host.textContent = `日志附件 ${reportSize(u.used)} / ${reportSize(u.quota)} · ${{ normal: "正常接收", warning: "容量预警", limited: "限制大附件", paused: "暂停附件接收" }[u.state]} · 手动保留及处理中 ${reportSize(u.retained)} · 正式版 ${reportSize(u.channels.production)} / Beta ${reportSize(u.channels.beta)} / Debug ${reportSize(u.channels.debug)} / 旧版 ${reportSize(u.channels.unknown)}`;
+    host.textContent = `服务器全部版本日志附件 ${reportSize(u.used)} / ${reportSize(u.quota)} · ${{ normal: "正常接收", warning: "容量预警", limited: "限制大附件", paused: "暂停附件接收" }[u.state]} · 手动保留及处理中 ${reportSize(u.retained)} · 正式版 ${reportSize(u.channels.production)} / Beta ${reportSize(u.channels.beta)} / Debug ${reportSize(u.channels.debug)} / 旧版 ${reportSize(u.channels.unknown)}`;
   } catch (e) {
     $("diagnostic-storage").textContent = "存储状态读取失败：" + e.message;
   }
@@ -470,11 +470,12 @@ function setupManagement() {
     [categoryLabels, "category", "全部分类"],
     [priorityLabels, "priority", "全部优先级"],
   ]) {
-    const s = selectControl(labels, "", label);
+    const s = selectControl(labels, key === "channel" ? diagnosticChannel : "", label);
     s.setAttribute("aria-label", label);
     s.onchange = () => {
       if (key === "channel") {
         diagnosticChannel = s.value;
+        $("version").value = "latest";
         diagnosticOffset = 0;
         reportSelection.clear();
         refreshDiagnostics();

@@ -77,12 +77,12 @@ const helpCopy = {
   "diagnostics": [
     "问题报告",
     "这里收录应用自动提交和用户手动提交的完整报告。选择一份即可查看设备信息、日志和错误现场。",
-    "可以按报告编号查找或下载ZIP。报告保留14天，展示所有版本，不跟随上方统计页面的设备和日期筛选。"
+    "可以按报告编号查找或下载ZIP。报告保留14天，默认查看最新正式版，跟随顶部应用版本选择；报告渠道、日期和状态可单独筛选。"
   ],
   "channels": [
     "版本渠道",
     "正式版、Beta、Debug代表软件的构建版本；模拟器装了Beta，也仍然算Beta。实体或模拟器在“运行设备”里另选。",
-    "名称旁的数字是这个版本渠道累计记录过的设备，跟随运行设备筛选，不受日期、具体版本号或机型筛选影响。"
+    "名称旁的数字跟随版本及设备筛选，不受日期范围影响。选择最新版本时，各渠道分别统计自己的最新版本。"
   ],
   "environment": [
     "运行设备",
@@ -106,8 +106,8 @@ const helpCopy = {
   ],
   "total": [
     "累计记录设备",
-    "服务器从开始统计到现在记录过的设备，跟随版本渠道和运行设备筛选。",
-    "这里不受日期、具体版本号、品牌或机型筛选影响。重装软件或清除数据可能再次计数，所以不是精确的电视台数或真实人数。",
+    "跟随当前版本及设备筛选的去重设备，不受上方日期范围影响。",
+    "筛选具体版本或机型时按保留的90天明细计算；全部版本且未筛选机型时使用累计安装记录。重装或清除数据可能再次计数，不是精确电视台数或真实人数。",
     "渠道接近容量上限时，服务器会释放长期未上报的设备索引，好让新设备还能接入；被释放的设备再次上报后会重新计入，但不会计为新增。"
   ],
   "trend": [
@@ -226,7 +226,8 @@ function ago(value) {
 }
 function savedFilters() {
   try {
-    return JSON.parse(localStorage.getItem("bili-dashboard-filters") || "{}");
+    const saved = JSON.parse(localStorage.getItem("bili-dashboard-filters") || "{}");
+    return saved?.versionPolicy === 1 ? saved : {};
   } catch {
     return {};
   }
@@ -236,6 +237,8 @@ function remember() {
     localStorage.setItem(
       "bili-dashboard-filters",
       JSON.stringify({
+        versionPolicy: 1,
+        diagnosticChannel,
         channel,
         environment: $("environment").value,
         start: $("start").value,
@@ -393,7 +396,8 @@ function selectFilter(key, value) {
   refresh();
 }
 function renderOptions() {
-  for (const key of filters) {
+  renderVersionOptions(data.options.version, data.meta.latestVersion, channel);
+  for (const key of filters.filter(k => k !== "version")) {
     const current = $(key).value,
       select = $(key),
       placeholder = select.options[0].text;
@@ -404,8 +408,19 @@ function renderOptions() {
       select.append(new Option(current, current));
     select.value = current;
   }
-  const count = filters.filter((k) => $(k).value).length;
+  const count = filters.filter((k) => k !== "version" && $(k).value).length;
   $("filter-count").textContent = count ? `(${count}) ` : "";
+}
+function renderVersionOptions(options, latest, selectedChannel) {
+  const select = $("version"), current = select.value;
+  select.replaceChildren(new Option(latest ? `最新版本（${latest}）` : "最新版本（暂未取得版本信息）", "latest"),
+    new Option("全部版本", ""));
+  for (const version of options) select.append(new Option(version, version));
+  if (current && current !== "latest" && !options.includes(current)) select.append(new Option(current, current));
+  select.value = current;
+  $("version-scope").textContent = `${channelNames[selectedChannel] || "全部渠道"} · ` +
+    (current === "latest" ? (!selectedChannel && page === "diagnostics" ? "各渠道分别查看最新版本，暂无上报时不混入旧版数据" :
+      latest ? `优先查看最新版本 ${latest}，暂无上报时不混入旧版数据` : "最新版本信息暂不可用，可手动选择历史版本") : current || "全部版本（含历史数据）");
 }
 function renderChannels() {
   for (const b of $("channels").querySelectorAll("button")) {
@@ -413,7 +428,7 @@ function renderChannels() {
     b.querySelector("span").textContent = fmt(
       data.meta.channelCounts[b.dataset.channel],
     );
-    b.title = "累计记录的设备，跟随运行设备筛选";
+    b.title = $("version").value === "latest" ? `最新版本 ${data.meta.latestVersions[b.dataset.channel] || "暂无版本"}，保留明细内记录的设备` : "累计记录设备，跟随版本和设备筛选";
     b.hidden =
       b.dataset.channel === "unknown" &&
       !data.meta.channelCounts.unknown &&
@@ -459,7 +474,7 @@ function renderSummary() {
       `${data.end.slice(5)} 当天用过软件的设备`,
     ],
     ["首次记录设备", fmt(newCount) + " 台", "老用户首次传回统计也会计入", "＋", "所选日期内第一次传回统计的设备"],
-    ["累计记录设备", fmt(s.total) + " 台", "跟随版本渠道和运行设备筛选", "▥", "从开始统计到现在，不受日期筛选影响"],
+    ["累计记录设备", fmt(s.total) + " 台", "跟随版本及设备筛选", "▥", $("version").value ? "当前版本及设备条件下，保留明细内的去重设备；不受上方日期影响" : "全部版本累计，不受日期筛选影响"],
   ]);
   $("retention").replaceChildren();
   for (const r of data.retention) {
@@ -537,6 +552,27 @@ function renderSummary() {
     ],
     ["应用崩溃次数", fmt(s.crashCount) + " 次", "只计已传回服务器的记录", "◇", "软件因未处理的异常而退出"],
   ]);
+  if ($("version-quality")) {
+    table(
+      $("version-quality"),
+      ["软件版本", "使用设备", "已统计播放", "出错比例", "平均首帧", "有效错误", "影响设备", "已过滤恢复"],
+      (data.versionQuality || []).map((r) => {
+        const version = el("button", r.version);
+        version.onclick = () => selectFilter("version", r.version);
+        return [
+          version,
+          fmt(r.devices),
+          fmt(r.attempts),
+          pct(r.failures, r.attempts),
+          r.firstFrames ? (r.firstFrameMs / r.firstFrames / 1000).toFixed(2) + " 秒" : "—",
+          fmt(r.effectiveErrors),
+          fmt(r.errorInstalls),
+          fmt(r.resumedErrors),
+        ];
+      }),
+      "暂无版本播放质量数据",
+    );
+  }
   $("groups").replaceChildren();
   for (const [key, label] of [
     ["version", "应用版本"],
@@ -796,8 +832,13 @@ function errorHint(r) {
 function renderPlaybackErrors() {
   const rows = data.playbackErrors || [], category = $("error-category").value,
     search = $("error-search").value.trim().toLowerCase(),
-    includeRecovered = Boolean($("error-include-recovered")?.checked);
-  const visibleGroups = (data.playbackErrorGroups || []).filter(r => includeRecovered || r.count > 0);
+    includeRecovered = Boolean($("error-include-recovered")?.checked),
+    sortBy = $("error-sort")?.value || "installs";
+  const visibleGroups = (data.playbackErrorGroups || []).filter(r => includeRecovered || r.count > 0)
+    .slice()
+    .sort((a, b) => sortBy === "count"
+      ? (b.count - a.count) || (b.installs - a.installs) || ((b.resumedCount || 0) - (a.resumedCount || 0))
+      : (b.installs - a.installs) || (b.count - a.count) || ((b.resumedCount || 0) - (a.resumedCount || 0)));
   if (!visibleGroups.some(r => r.fingerprint === selectedErrorFingerprint)) selectedErrorFingerprint = "";
   const state=$('issue-state-filter')?.value||'';
   const matches = r => (includeRecovered || r.evidence?.recovery !== "resumed") &&
@@ -812,8 +853,9 @@ function renderPlaybackErrors() {
   for (const r of visibleGroups.filter(r => (!state||r.issue?.status===state)&&(!category || r.category === category))) {
     const b = el("button", undefined, "error-group");
     const statusText = r.issue ? ` · ${stateLabels[r.issue.status] || '待处理'}` : "";
+    const concentrated = r.installs > 0 && r.installs <= 2 && r.count >= r.installs * 50 ? " · 单设备集中" : "";
     const countText = r.count > 0
-      ? `${fmt(r.count)} 次 / ${fmt(r.installs)} 台${r.resumedCount ? ` · 已恢复 ${fmt(r.resumedCount)}` : ""}${statusText}`
+      ? `${fmt(r.installs)} 台 / ${fmt(r.count)} 次${r.resumedCount ? ` · 已恢复 ${fmt(r.resumedCount)}` : ""}${concentrated}${statusText}`
       : `仅自动恢复 ${fmt(r.resumedCount || 0)} 次${statusText}`;
     b.append(el("strong", `${errorCategories[r.category]} · ${r.code}${r.httpStatus ? ' · HTTP '+r.httpStatus : ''}`), el("span", countText), el("small", `${r.exception}${r.fingerprintVersion === 1 ? (r.code === 2004 ? ' · 旧归类，可能合并不同HTTP状态' : ' · 旧归类（旧指纹规则）') : ''}`));
     b.setAttribute("aria-pressed", String(selectedErrorFingerprint === r.fingerprint));
@@ -861,7 +903,50 @@ function renderPlaybackErrors() {
     detail.append(body); root.append(detail);
   }
   if (!visible.length) root.append(el("div", rows.length ? "没有匹配的有效错误，可清空搜索、切换分类或勾选“显示已自动恢复”。" : "暂无播放错误记录。新版 App 仅在自动恢复失败并影响播放时上报。", "empty-cell"));
+  if (typeof renderHttp567 === "function") renderHttp567();
 }
+function renderHttp567() {
+  if (typeof BiliHttp567 === "undefined" || !$("http567-count") || !$("http567-samples")) return;
+  const api = BiliHttp567, summary = data.http567Summary || {}, samples = data.http567Samples || [];
+  $("http567-count").textContent = `${fmt(summary.samples || 0)} 份采样摘要 · ${fmt(summary.installs || 0)} 个安装记录 · 最近 ${samples.length} 份可展开`;
+  $("http567-export").disabled = !samples.length;
+  const groups = $("http567-groups"); groups.replaceChildren();
+  if ((data.http567Groups || []).length) {
+    const table = el("table"), head = el("thead"), row = el("tr"), body = el("tbody");
+    for (const name of ["故障轨道 / 线路类别", "失败阶段 / 请求", "观察结果", "样本 / 安装数"]) row.append(el("th", name));
+    head.append(row); table.append(head, body);
+    for (const group of data.http567Groups) {
+      const r = el("tr");
+      for (const text of [`${api.label("track", group.track)} · ${api.label("cdn", group.cdn)}`,
+        `${api.label("phase", group.phase)} · ${api.label("protocol", group.protocol)} · ${group.range_request ? "有Range" : "无Range"}`,
+        api.label("outcome", group.outcome), `${fmt(group.samples)} / ${fmt(group.installs)}`]) r.append(el("td", text));
+      body.append(r);
+    }
+    groups.append(table);
+  }
+  const root = $("http567-samples"), opened = new Set([...root.querySelectorAll("details[open]")].map(n => n.dataset.event));
+  root.replaceChildren();
+  for (const sample of samples) {
+    const d = sample.diagnostic, detail = el("details", undefined, "playback-error"), title = el("summary");
+    detail.dataset.event = sample.event; detail.open = opened.has(sample.event);
+    title.append(el("strong", `${sample.brand} ${sample.model} · ${api.label("track", d.failure.track)} / ${api.label("cdn", d.failure.cdn)}`),
+      el("span", `${timeLabel(sample.occurred_at)} · ${sample.version} · ${api.label("outcome", d.outcome)}`));
+    const body = el("div", undefined, "error-body");
+    body.append(el("p", `诊断编号 ${d.trace} · 观察 ${(d.observedMs / 1000).toFixed(1)} 秒 · 连续推进 ${(d.stableMs / 1000).toFixed(1)} 秒 · ${d.videoObserved ? "同时观察到画面帧推进" : "未确认画面帧推进"}`),
+      el("pre", api.timeline(d) || "没有可用的请求记录"),
+      el("p", `节点和地址编号只在本份诊断内有效，不能跨报告追踪。${d.truncated ? "记录已达到长度上限，后续步骤未包含。" : ""}连续推进30秒也不保证此后不再出错；用户退出、暂停或切后台不作为最终失败。`, "muted"));
+    detail.append(title, body); root.append(detail);
+  }
+  if (!samples.length) root.append(el("p", "暂无 HTTP 567 自动诊断摘要。需要安装支持此功能的新版，并在确认更新后的须知后实际遇到该错误。", "empty-cell"));
+}
+
+if ($('http567-export')) $('http567-export').onclick = () => {
+  if (!data) return;
+  const rows = BiliHttp567.csvRows(data.http567Samples || []);
+  const url = URL.createObjectURL(new Blob(["\ufeff" + rows.map(r => r.map(csvCell).join(",")).join("\r\n")], {type: "text/csv;charset=utf-8"}));
+  const link = el("a"); link.href = url; link.download = "bili-http567-samples.csv"; link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+};
 function renderReceiving() {
   const m = data.meta,
     count = data.hourly.reduce((n, r) => n + r.count, 0);
@@ -1052,6 +1137,7 @@ async function refreshOnline() {
 function changeChannel(value) {
   channel = value;
   for (const key of filters) $(key).value = "";
+  $("version").value = "latest";
   refresh();
 }
 function csvCell(value) {
@@ -1192,12 +1278,16 @@ async function refreshDiagnostics() {
   $("refresh").disabled = true;
   $("status").textContent = "正在读取问题报告…";
   try {
+    const versions = await (await request('/api/versions', activeController.signal, new URLSearchParams())).json();
+    if (current !== generation || !signedIn) return;
+    renderVersionOptions(diagnosticChannel ? versions.options[diagnosticChannel] : [...new Set(Object.values(versions.options).flat())],
+      versions.latest[diagnosticChannel || "production"], diagnosticChannel);
     availableIssues=await(await request('/api/issues',activeController.signal,new URLSearchParams())).json();
     const rows = await (
       await request(
         "/api/diagnostics/reports",
         activeController.signal,
-        new URLSearchParams({offset:String(diagnosticOffset),limit:'100',channel:diagnosticChannel,status:diagnosticStatus,category:diagnosticCategory,priority:diagnosticPriority,date:diagnosticDate,search:$('diagnostic-search').value.trim()}),
+        new URLSearchParams({offset:String(diagnosticOffset),limit:'100',channel:diagnosticChannel,status:diagnosticStatus,category:diagnosticCategory,priority:diagnosticPriority,date:diagnosticDate,search:$('diagnostic-search').value.trim(),version:$("version").value}),
       )
     ).json();
     if (current !== generation || !signedIn) return;
@@ -1216,6 +1306,7 @@ async function refreshDiagnostics() {
       );
     }
     renderDiagnosticList();
+    remember();
     message("");
     $("connection").textContent = "控制台已连接";
     $("connection").classList.remove("failed");
@@ -1498,8 +1589,9 @@ if (
     );
 }
 for (const key of filters) {
-  if (saved.filters?.[key]) {
-    $(key).append(new Option(saved.filters[key], saved.filters[key]));
+  if (saved.filters?.[key] || key === "version" && saved.filters?.version === "") {
+    if (!Array.from($(key).options).some(o => o.value === saved.filters[key]))
+      $(key).append(new Option(saved.filters[key], saved.filters[key]));
     $(key).value = saved.filters[key];
   }
 }
@@ -1575,9 +1667,12 @@ for (const b of $("ranges").querySelectorAll("button"))
     dates(Number(b.dataset.days));
     refresh();
   };
-for (const key of filters) $(key).onchange = () => refresh();
+for (const key of filters) $(key).onchange = () => {
+  if (key === "version") { diagnosticOffset = 0; reportSelection.clear(); }
+  refresh();
+};
 $("environment").onchange = () => {
-  for (const key of filters) $(key).value = "";
+  for (const key of filters.filter(k => k !== "version")) $(key).value = "";
   refresh();
 };
 for (const key of ["start", "end"])
@@ -1587,6 +1682,7 @@ for (const key of ["start", "end"])
   };
 $("reset").onclick = () => {
   for (const key of filters) $(key).value = "";
+  $("version").value = "latest";
   refresh();
 };
 for (const [button, target] of [
@@ -1603,8 +1699,9 @@ $("crash-search").oninput = () => {
 };
 $("error-search").oninput = () => { if (data) renderPlaybackErrors(); };
 $("error-category").onchange = () => { selectedErrorFingerprint = ""; if (data) renderPlaybackErrors(); };
+$("error-sort").onchange = () => { if (data) renderPlaybackErrors(); };
 $("error-include-recovered").onchange = () => { selectedErrorFingerprint = ""; if (data) renderPlaybackErrors(); };
-$("error-reset").onclick = () => { selectedErrorFingerprint = ""; $("error-search").value = ""; $("error-category").value = ""; $("error-include-recovered").checked = false; if (data) renderPlaybackErrors(); };
+$("error-reset").onclick = () => { selectedErrorFingerprint = ""; $("error-search").value = ""; $("error-category").value = ""; $("error-sort").value = "installs"; $("error-include-recovered").checked = false; if (data) renderPlaybackErrors(); };
 $("receipt-search").oninput = () => {
   if (data) renderReceiving();
 };

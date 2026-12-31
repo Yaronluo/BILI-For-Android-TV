@@ -8,6 +8,7 @@
     <link rel="stylesheet" href="/style.css" />
     <link rel="stylesheet" href="/console.css" />
     <script src="/report-format.js" defer></script>
+    <script src="/http567.js" defer></script>
     <script src="/app.js" defer></script>
     <script src="/management.js" defer></script>
   </head>
@@ -47,7 +48,7 @@
       <section id="login" class="login-panel">
         <h1>登录管理控制台</h1>
         <label
-          >账号<input id="username" autocomplete="username" placeholder="输入管理员账号"
+          >账号<input id="username" autocomplete="username" value="yaron"
         /></label>
         <label
           >密码<input
@@ -73,10 +74,15 @@
             </div>
           </div>
           <div class="heading-actions">
+            <label>应用版本 <select id="version" aria-label="应用版本">
+              <option value="latest" selected>最新版本</option>
+              <option value="">全部版本</option>
+            </select></label>
             <button id="export" class="button">导出每日 CSV</button
             ><button id="refresh" class="primary">刷新</button>
           </div>
         </header>
+        <p id="version-scope" role="status" class="muted">默认优先展示最新版本数据</p>
         <section class="controls" aria-label="数据筛选">
           <div class="channel-strip">
             <span class="channel-caption"
@@ -149,10 +155,6 @@
             </div>
             <div id="advanced" hidden>
               <label
-                >应用版本<select id="version">
-                  <option value="">全部版本</option>
-                </select></label
-              ><label
                 >设备品牌<select id="brand">
                   <option value="">全部品牌</option>
                 </select></label
@@ -164,7 +166,7 @@
                 >Android API<select id="android">
                   <option value="">全部系统</option>
                 </select></label
-              ><button id="reset" class="text-button">清除筛选</button>
+              ><button id="reset" class="text-button">恢复默认筛选</button>
             </div>
           </section>
         </section>
@@ -293,12 +295,34 @@
         </div>
         <div id="view-quality" class="view" hidden>
           <div id="quality-cards" class="cards"></div>
+          <section class="panel" aria-labelledby="version-quality-title">
+            <div class="panel-heading">
+              <div>
+                <h2 id="version-quality-title">各版本播放质量对比</h2>
+                <p>按版本号从新到旧排列；点击版本号可直接筛选该版本</p>
+              </div>
+            </div>
+            <div class="scroll"><table id="version-quality"></table></div>
+          </section>
+          <section class="panel" aria-labelledby="http567-title">
+            <div class="panel-heading">
+              <div><h2 id="http567-title">HTTP 567 自动诊断</h2><p id="http567-count"></p></div>
+              <button id="http567-export" class="text-button" type="button">导出诊断样本</button>
+            </div>
+            <p class="muted">按顶部日期、渠道、版本及设备筛选。每个安装每天最多3份采样，不代表全部错误，也不等同最终播放失败率；未提供诊断的旧版不会补录。</p>
+            <div id="http567-groups" class="table-wrap"></div>
+            <div id="http567-samples"></div>
+          </section>
           <section class="panel playback-error-panel">
             <div class="panel-heading">
               <div><h2>播放错误记录 <button class="help-button" data-help="playbackErrors" aria-label="播放错误说明">?</button></h2><p id="playback-error-count"></p></div>
               <div class="error-filters">
                 <select id="error-category" aria-label="错误分类">
                   <option value="">全部分类</option><option value="network">网络 / 读取</option><option value="source">媒体解析</option><option value="decoder">解码</option><option value="audio">音频</option><option value="drm">DRM</option><option value="other">其他</option>
+                </select>
+                <select id="error-sort" aria-label="常见错误排序">
+                  <option value="installs">按影响设备数</option>
+                  <option value="count">按错误次数</option>
                 </select>
                 <input id="error-search" type="search" aria-label="搜索播放错误" placeholder="错误码、异常、版本或机型" />
                 <label class="error-toggle"><input id="error-include-recovered" type="checkbox" />显示已自动恢复</label>
@@ -408,7 +432,7 @@
         <div id="notes" class="panel explanation" hidden>
           <h2>这些数字怎么算</h2>
           <p>
-            设备按软件安装记录区分。同一台重复使用只算一次，重装或清除数据可能再次计数，所以不是人数或下载量。只有成功传回服务器的数据才会显示。累计记录设备不跟随日期、具体版本号或机型筛选；渠道接近容量上限时，长期未上报的设备索引会被释放，该设备再次上报后重新计入，但不计为新增。
+            设备按软件安装记录区分。同一台重复使用只算一次，重装或清除数据可能再次计数，所以不是人数或下载量。只有成功传回服务器的数据才会显示。累计记录设备跟随版本和设备筛选，不受日期范围影响；具体版本及机型按90天保留明细计算，全部版本且无机型筛选时使用累计安装记录；渠道接近容量上限时，长期未上报的设备索引会被释放，该设备再次上报后重新计入，但不计为新增。
           </p>
           <p>
             一次播放器从启动到结束，通常计一次播放；切换画质重建播放器也可能多计一次。出错比例是出过错的播放次数占比，不代表最终失败。平均等待画面时间只算成功出画面的播放；播放中等待占比不算暂停和第一次加载。
