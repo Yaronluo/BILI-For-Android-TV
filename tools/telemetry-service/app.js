@@ -184,11 +184,44 @@ function openHelp(key) {
   $("help-content").replaceChildren(...paragraphs.map((text) => el("p", text)));
   $("help-dialog").showModal();
 }
+function helpIcon() {
+  return svg("svg", {
+    viewBox: "0 0 16 16",
+    width: 11,
+    height: 11,
+    fill: "none",
+    stroke: "currentColor",
+    "stroke-width": 1.4,
+    "stroke-linecap": "round",
+    "aria-hidden": "true",
+  });
+}
+function wrapHelpButton(button, key, title) {
+  button.replaceChildren();
+  const icon = helpIcon();
+  icon.append(
+    svg("circle", { cx: 8, cy: 8, r: 6.2 }),
+    svg("path", { d: "M8 7.2v3.4 M8 4.8h.01" }),
+  );
+  button.append(icon);
+  button.title = "";
+  const wrap = el("span", undefined, "help-wrap");
+  const tip = el("span", undefined, "help-tip");
+  tip.textContent = (helpCopy[key]?.[1] || title || "");
+  wrap.append(button, tip);
+  const place = () => {
+    wrap.classList.toggle("flip-down", button.getBoundingClientRect().top < 120);
+  };
+  wrap.addEventListener("mouseenter", place);
+  wrap.addEventListener("focusin", place);
+  return wrap;
+}
 function helpButton(key, title) {
-  const button = el("button", "?", "help-button");
+  const button = el("button", undefined, "help-button");
+  button.type = "button";
   button.setAttribute("aria-label", title + "说明");
   button.onclick = () => openHelp(key);
-  return button;
+  return wrapHelpButton(button, key, title);
 }
 function el(tag, text, className) {
   const n = document.createElement(tag);
@@ -349,14 +382,22 @@ function table(node, headers, rows, empty = "当前条件下还没有数据。")
 function metricCards(node, items) {
   $("top-logout").hidden = false;
   node.replaceChildren();
-  items.forEach(([title, value, note, icon, explanation], i) => {
-    const card = el("div", undefined, "card" + (i === 0 ? " featured" : "")),
-      top = el("div", undefined, "card-top");
+  items.forEach(([title, value, note, icon, explanation]) => {
+    const card = el("div", undefined, "card"),
+      top = el("div", undefined, "card-top"),
+      valueNode = el("div", undefined, "card-value");
+    card.title = explanation || note || "";
     top.append(el("span", title));
     if (metricHelp[title]) top.append(helpButton(metricHelp[title], title));
-    card.append(top, el("div", value, "card-value"));
-    if (explanation) card.append(el("div", explanation, "card-description"));
-    if (note) card.append(el("div", note, "card-note"));
+    const match = String(value).match(/^(.*?)(\s*(?:台|次|秒|%))$/);
+    if (match) {
+      valueNode.append(
+        document.createTextNode(match[1]),
+        el("span", match[2].trim(), "unit"),
+      );
+    } else valueNode.textContent = value;
+    card.append(top, valueNode);
+    if (note) card.append(el("div", note, "card-description"));
     node.append(card);
   });
 }
@@ -391,8 +432,11 @@ function selectFilter(key, value) {
   if (!Array.from($(key).options).some((o) => o.value === value))
     $(key).append(new Option(value, value));
   $(key).value = value;
-  $("advanced").hidden = false;
-  $("toggle-filters").setAttribute("aria-expanded", "true");
+  if (!["version", "environment"].includes(key)) {
+    $("advanced").hidden = false;
+    $("toggle-filters").setAttribute("aria-expanded", "true");
+  }
+  renderFilterChips();
   refresh();
 }
 function renderOptions() {
@@ -408,8 +452,7 @@ function renderOptions() {
       select.append(new Option(current, current));
     select.value = current;
   }
-  const count = filters.filter((k) => k !== "version" && $(k).value).length;
-  $("filter-count").textContent = count ? `(${count}) ` : "";
+  renderFilterChips();
 }
 function renderVersionOptions(options, latest, selectedChannel) {
   const select = $("version"), current = select.value;
@@ -457,24 +500,24 @@ function renderChannels() {
 function renderSummary() {
   const s = data.summary,
     newCount = data.trend.reduce((n, r) => n + r.new, 0);
-  let comparison = "更早的数据不足，暂不比较";
+  let comparison = "较上期数据不足";
   if (s.hasComparison)
     comparison = s.previousActive
-      ? `${s.periodActive >= s.previousActive ? "↑" : "↓"} ${Math.abs((100 * (s.periodActive - s.previousActive)) / s.previousActive).toFixed(1)}% · 比前一个同样长的时间段`
+      ? `较上期 ${s.periodActive >= s.previousActive ? "↑" : "↓"} ${Math.abs((100 * (s.periodActive - s.previousActive)) / s.previousActive).toFixed(1)}%`
       : s.periodActive
-        ? "前一个同样长的时间段没有数据"
-        : "这两个时间段都没有数据";
+        ? "较上期：上期无数据"
+        : "与上期均无数据";
   metricCards($("cards"), [
-    ["使用设备数", fmt(s.periodActive) + " 台", comparison, "◫", "所选日期内用过软件的设备"],
+    ["使用设备数", fmt(s.periodActive) + " 台", comparison, "◫", "所选日期内用过软件的去重设备"],
     [
       "当天使用设备",
       fmt(s.dau) + " 台",
-      `截至这天：近7天 ${fmt(s.wau)} 台 / 近30天 ${fmt(s.mau)} 台`,
+      `近7天 ${fmt(s.wau)} 台 · 近30天 ${fmt(s.mau)} 台`,
       "↗",
       `${data.end.slice(5)} 当天用过软件的设备`,
     ],
-    ["首次记录设备", fmt(newCount) + " 台", "老用户首次传回统计也会计入", "＋", "所选日期内第一次传回统计的设备"],
-    ["累计记录设备", fmt(s.total) + " 台", "跟随版本及设备筛选", "▥", $("version").value ? "当前版本及设备条件下，保留明细内的去重设备；不受上方日期影响" : "全部版本累计，不受日期筛选影响"],
+    ["首次记录设备", fmt(newCount) + " 台", "含老用户首次回传统计", "＋", "所选日期内第一次传回统计的设备"],
+    ["累计记录设备", fmt(s.total) + " 台", "不受日期范围影响", "▥", $("version").value ? "当前版本及设备条件下，保留明细内的去重设备；不受上方日期影响" : "全部版本累计，不受日期筛选影响"],
   ]);
   $("retention").replaceChildren();
   for (const r of data.retention) {
@@ -1018,11 +1061,17 @@ function showPage() {
   }[page];
   const reportsPage = page === "diagnostics";
   document.body.classList.toggle("reports-page", reportsPage);
-  const autoControl = document.querySelector(".auto-control");
-  (reportsPage
-    ? document.querySelector(".heading-actions")
-    : document.querySelector(".channel-strip")
-  ).append(autoControl);
+  const autoControl = document.querySelector(".auto-control"),
+    versionControl = document.querySelector(".version-control"),
+    headingActions = document.querySelector(".heading-actions"),
+    channelStrip = document.querySelector(".channel-strip");
+  if (reportsPage) {
+    headingActions.prepend(versionControl);
+    headingActions.append(autoControl);
+  } else {
+    channelStrip.append(autoControl);
+    document.querySelector(".filter-top").insertBefore(versionControl, $("toggle-filters"));
+  }
   document.querySelector(".controls").hidden = reportsPage;
   document
     .querySelector(".controls")
@@ -1673,8 +1722,52 @@ for (const key of filters) $(key).onchange = () => {
 };
 $("environment").onchange = () => {
   for (const key of filters.filter(k => k !== "version")) $(key).value = "";
+  renderFilterChips();
   refresh();
 };
+function renderFilterChips() {
+  const host = $("filter-chips");
+  if (!host) return;
+  const items = [["environment", "运行设备"]]
+    .concat(filters.filter((k) => k !== "version").map((k) => [k, $(k).closest("label")?.childNodes[0]?.textContent?.trim() || k]));
+  const active = items.filter(([key]) => $(key).value && $(key).value !== "latest");
+  host.replaceChildren();
+  host.hidden = active.length === 0;
+  $("filter-count").textContent = active.length ? String(active.length) : "";
+  for (const [key, label] of active) {
+    const select = $(key),
+      value = select.value,
+      text = select.options[select.selectedIndex]?.text || value;
+    const chip = el("span", undefined, "filter-chip");
+    chip.append(document.createTextNode(`${label}：${text}`));
+    const close = el("button", "×");
+    close.type = "button";
+    close.setAttribute("aria-label", `移除筛选 ${text}`);
+    close.onclick = () => {
+      select.value = "";
+      if (key === "environment")
+        for (const sub of filters.filter((k) => k !== "version")) $(sub).value = "";
+      renderFilterChips();
+      refresh();
+    };
+    chip.append(close);
+    host.append(chip);
+  }
+  if (active.length > 1) {
+    const clear = el("button", "清除筛选", "clear-chips");
+    clear.type = "button";
+    clear.onclick = () => {
+      for (const [key] of active) {
+        $(key).value = "";
+        if (key === "environment")
+          for (const sub of filters.filter((k) => k !== "version")) $(sub).value = "";
+      }
+      renderFilterChips();
+      refresh();
+    };
+    host.append(clear);
+  }
+}
 for (const key of ["start", "end"])
   $(key).onchange = () => {
     for (const b of $("ranges").querySelectorAll("button"))
@@ -1720,9 +1813,16 @@ $("auto").onchange = () => {
     $("online-status").textContent = "已暂停";
   } else if (signedIn && page === "overview") refreshOnline();
 };
-$("page-help").onclick = () => openHelp(page);
-for (const button of document.querySelectorAll("[data-help]"))
-  button.onclick = () => openHelp(button.dataset.help);
+
+for (const button of Array.from(document.querySelectorAll(".help-button"))) {
+  const key = button.id === "page-help" ? page : button.dataset.help;
+  if (!key || !helpCopy[key]) continue;
+  button.onclick = () => openHelp(button.id === "page-help" ? page : button.dataset.help);
+  const parent = button.parentNode,
+    next = button.nextSibling,
+    wrap = wrapHelpButton(button, key, button.getAttribute("aria-label"));
+  parent.insertBefore(wrap, next);
+}
 $("help-close").onclick = () => $("help-dialog").close();
 $("help-dialog").onclick = (e) => {
   if (e.target === $("help-dialog")) {
@@ -1737,18 +1837,18 @@ $("help-dialog").onclick = (e) => {
   }
 };
 const navPaths = {
-  overview: "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z",
-  quality: "M3 12h4l3-8 4 16 3-8h4",
-  audience: "M4 20V10 M12 20V4 M20 20v-8",
-  receiving: "M4 7h16 M16 3l4 4-4 4 M20 17H4 M8 13l-4 4 4 4",
-  diagnostics: "M6 3h9l4 4v14H6z M14 3v5h5 M9 12h7 M9 16h7",
+  overview: "M4 4h6v6H4z M14 4h6v6h-6z M4 14h6v6H4z M14 14h6v6h-6z",
+  quality: "M3 12h4l2.5-6 5 12 2.5-6H21",
+  audience: "M4 19v-6 M12 19V5 M20 19v-9",
+  receiving: "M4 7h15 M15 3l4 4-4 4 M20 17H5 M9 13l-4 4 4 4",
+  diagnostics: "M6 3h8l4 4v14H6z M14 3v4h4 M9 12h6 M9 16h4",
 };
 for (const link of $("navigation").querySelectorAll("a")) {
   const icon = svg("svg", {
     viewBox: "0 0 24 24",
     fill: "none",
     stroke: "currentColor",
-    "stroke-width": 1.6,
+    "stroke-width": 1.7,
     "stroke-linecap": "round",
     "stroke-linejoin": "round",
     "aria-hidden": "true",

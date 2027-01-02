@@ -500,7 +500,7 @@ function setupManagement() {
   };
   bar.append(date);
   list.insertBefore(bar, $("diagnostic-list"));
-  const bulk = el("div", undefined, "management-filters"),
+  const bulk = el("div", undefined, "management-filters management-bulk"),
     select = selectControl(stateLabels, "pending"),
     category = selectControl(categoryLabels, "", "不修改分类"),
     priority = selectControl(priorityLabels, "", "不修改优先级"),
@@ -537,7 +537,7 @@ function setupManagement() {
   };
   bulk.append(select, category, priority, button);
   list.insertBefore(bulk, $("diagnostic-list"));
-  const pages = el("div", undefined, "management-filters");
+  const pages = el("div", undefined, "management-filters management-pages");
   for (const [title, delta] of [
     ["上一页", -100],
     ["下一页", 100],

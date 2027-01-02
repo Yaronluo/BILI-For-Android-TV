@@ -18,31 +18,30 @@
         ><span class="brand-mark">B</span
         ><span>BILI<span class="brand-sub">数据控制台</span></span></a
       >
-      <nav id="navigation">
+      <nav id="navigation" aria-label="主导航">
         <a href="#overview" data-page="overview" class="selected"
-          ><span aria-hidden="true">◫</span>使用概览</a
+          ><span aria-hidden="true"></span>使用概览</a
         ><a href="#quality" data-page="quality"
-          ><span aria-hidden="true">◷</span>播放质量</a
-        ><a href="#audience" data-page="audience"><span>▥</span>版本与设备</a
+          ><span aria-hidden="true"></span>播放质量</a
+        ><a href="#audience" data-page="audience"
+          ><span aria-hidden="true"></span>版本与设备</a
         ><a href="#receiving" data-page="receiving"
-          ><span aria-hidden="true">⇄</span>接收状态</a
-        >
-        <a href="#diagnostics" data-page="diagnostics"
-          ><span>▤</span>问题报告</a
+          ><span aria-hidden="true"></span>接收状态</a
+        ><a href="#diagnostics" data-page="diagnostics"
+          ><span aria-hidden="true"></span>问题报告</a
         >
       </nav>
       <div class="side-bottom">
-        <span class="private-dot"></span>管理员空间
-        <button id="logout" class="text-button">退出登录</button>
+        <span class="private-dot"></span><span>管理员空间</span
+        ><button id="logout" class="text-button">退出登录</button>
       </div>
     </aside>
     <main>
       <div class="topbar">
-        <span>BILI / <b id="breadcrumb">运行概览</b></span>
+        <span class="breadcrumb">BILI<span class="breadcrumb-sep">/</span><b id="breadcrumb">使用概览</b></span>
         <div>
           <span class="connection" id="connection">等待连接</span
-          ><button id="top-logout" class="text-button" hidden>退出</button
-          ><span class="avatar">Y</span>
+          ><button id="top-logout" class="text-button" hidden>退出</button>
         </div>
       </div>
       <section id="login" class="login-panel">
@@ -61,7 +60,7 @@
       <div id="message" role="alert" hidden></div>
       <div id="workspace" hidden>
         <header class="page-heading">
-          <div>
+          <div class="heading-copy">
             <div class="title-line">
               <h1 id="page-title">使用概览</h1>
               <button
@@ -72,40 +71,29 @@
                 ?
               </button>
             </div>
+            <p id="version-scope" role="status" class="muted">默认优先展示最新版本数据</p>
           </div>
           <div class="heading-actions">
-            <label>应用版本 <select id="version" aria-label="应用版本">
-              <option value="latest" selected>最新版本</option>
-              <option value="">全部版本</option>
-            </select></label>
             <button id="export" class="button">导出每日 CSV</button
             ><button id="refresh" class="primary">刷新</button>
           </div>
         </header>
-        <p id="version-scope" role="status" class="muted">默认优先展示最新版本数据</p>
         <section class="controls" aria-label="数据筛选">
           <div class="channel-strip">
-            <span class="channel-caption"
-              >版本渠道
-              <button
-                class="help-button"
-                data-help="channels"
-                aria-label="版本渠道说明"
-              >
-                ?
-              </button></span
-            >
-            <div id="channels" role="group" aria-label="数据范围">
-              <button data-channel="production" aria-pressed="true">
-                正式版 <span>0</span></button
-              ><button data-channel="beta" aria-pressed="false">
-                Beta <span>0</span></button
-              ><button data-channel="debug" aria-pressed="false">
-                Debug <span>0</span>
-              </button>
-              <button data-channel="unknown" aria-pressed="false" hidden>
-                旧版未分类 <span>0</span>
-              </button>
+            <div class="strip-group">
+              <span class="channel-caption">渠道</span>
+              <div id="channels" role="group" aria-label="数据范围">
+                <button data-channel="production" aria-pressed="true">
+                  正式版 <span>0</span></button
+                ><button data-channel="beta" aria-pressed="false">
+                  Beta <span>0</span></button
+                ><button data-channel="debug" aria-pressed="false">
+                  Debug <span>0</span>
+                </button>
+                <button data-channel="unknown" aria-pressed="false" hidden>
+                  旧版未分类 <span>0</span>
+                </button>
+              </div>
             </div>
             <label class="auto-control"
               ><input id="auto" type="checkbox" checked />自动刷新
@@ -114,27 +102,12 @@
           </div>
           <section class="filter-panel">
             <div class="filter-top">
-              <div id="ranges" class="segmented">
+              <div id="ranges" class="segmented" aria-label="时间范围">
                 <button data-days="1">今天</button
                 ><button data-days="7" class="selected">近 7 天</button
                 ><button data-days="30">近 30 天</button
                 ><button data-days="90">近 90 天</button>
               </div>
-              <label class="environment-control"
-                >运行设备
-                <button
-                  class="help-button"
-                  data-help="environment"
-                  aria-label="运行设备说明"
-                >
-                  ?</button
-                ><select id="environment" aria-label="运行设备">
-                  <option value="">全部设备</option>
-                  <option value="physical">实体设备</option>
-                  <option value="emulator">模拟器</option>
-                  <option value="unknown">未知（旧数据）</option>
-                </select></label
-              >
               <div class="date-range">
                 <input id="start" type="date" aria-label="开始日期" /><span
                   >—</span
@@ -145,14 +118,31 @@
                   应用
                 </button>
               </div>
+              <label class="environment-control"
+                ><span class="filter-label">运行设备</span
+                ><select id="environment" aria-label="运行设备">
+                  <option value="">全部设备</option>
+                  <option value="physical">实体设备</option>
+                  <option value="emulator">模拟器</option>
+                  <option value="unknown">未知（旧数据）</option>
+                </select></label
+              >
+              <label class="version-control"
+                ><span class="filter-label">应用版本</span
+                ><select id="version" aria-label="应用版本">
+                  <option value="latest" selected>最新版本</option>
+                  <option value="">全部版本</option>
+                </select></label
+              >
               <button
                 id="toggle-filters"
-                class="text-button"
+                class="button filter-more"
                 aria-expanded="false"
               >
-                筛选条件 <span id="filter-count"></span>⌄
+                更多筛选 <span id="filter-count"></span><span class="chevron">⌄</span>
               </button>
             </div>
+            <div id="filter-chips" class="filter-chips" aria-label="当前附加筛选" hidden></div>
             <div id="advanced" hidden>
               <label
                 >设备品牌<select id="brand">
@@ -166,7 +156,7 @@
                 >Android API<select id="android">
                   <option value="">全部系统</option>
                 </select></label
-              ><button id="reset" class="text-button">恢复默认筛选</button>
+              ><button id="reset" class="button small-button">恢复默认筛选</button>
             </div>
           </section>
         </section>
@@ -179,26 +169,25 @@
           <div class="overview-hero">
             <section
               id="online-panel"
-              class="online-panel"
+              class="online-panel card"
               aria-labelledby="online-heading"
             >
               <div class="online-heading">
                 <span class="online-dot" aria-hidden="true"></span>
-                <div>
-                  <h2 id="online-heading">
-                    当前在线设备
-                    <button
-                      class="help-button"
-                      data-help="online"
-                      aria-label="当前在线设备说明"
-                    >
-                      ?
-                    </button>
-                  </h2>
-                  <p>按上方筛选 · 最近2分钟收到在线确认</p>
-                </div>
+                <h2 id="online-heading">当前在线设备</h2>
+                <button
+                  class="help-button"
+                  data-help="online"
+                  aria-label="当前在线设备说明"
+                  title="最近2分钟收到在线确认的设备"
+                >
+                  ?
+                </button>
               </div>
-              <strong id="online-value">—</strong>
+              <div class="online-value-row">
+                <strong id="online-value">—</strong><span class="unit">台</span>
+              </div>
+              <p class="online-desc">最近 2 分钟内有在线确认</p>
               <div class="online-freshness">
                 <span id="online-status" role="status">等待读取</span
                 ><time id="online-updated"></time>
@@ -206,11 +195,11 @@
             </section>
             <div class="overview-metrics">
               <div id="cards" class="cards"></div>
-              <p class="device-count-note">
-                设备按软件安装记录计算；重装或清除数据可能重复计数，不是人数或下载量。
-              </p>
             </div>
           </div>
+          <p class="device-count-note">
+            设备按软件安装记录计算；重装或清除数据可能重复计数，不是人数或下载量。
+          </p>
           <div class="overview-grid">
             <section class="panel chart-panel">
               <div class="panel-heading">
@@ -227,28 +216,30 @@
                   </h2>
                   <p id="chart-caption">同一台设备一天只算一次</p>
                 </div>
-                <div class="legend">
-                  <span class="blue-dot"></span>使用设备
-                  <span class="pink-dot"></span>首次记录
+                <div class="panel-heading-side">
+                  <div class="legend">
+                    <span><i class="blue-dot"></i>使用设备</span>
+                    <span><i class="pink-dot"></i>首次记录</span>
+                  </div>
+                  <button
+                    id="toggle-trend"
+                    class="text-button"
+                    aria-expanded="false"
+                  >
+                    每日明细 ↓
+                  </button>
                 </div>
               </div>
               <div class="chart-wrap">
                 <svg
                   id="chart"
                   role="img"
-                  aria-label="每天使用设备与首次记录设备的变化"
+                  aria-label="每天使用设备与首次记录趋势"
                 ></svg>
                 <div id="chart-tooltip" hidden></div>
               </div>
               <div class="chart-footer">
-                <span id="period-label"></span
-                ><button
-                  id="toggle-trend"
-                  class="text-button"
-                  aria-expanded="false"
-                >
-                  查看每日明细 ↓
-                </button>
+                <span id="period-label"></span>
               </div>
               <div id="trend-details" hidden>
                 <div class="scroll"><table id="trend"></table></div>
@@ -267,6 +258,7 @@
                       ?
                     </button>
                   </h2>
+                  <p>新记录设备在后续日期的回访情况</p>
                 </div>
               </div>
               <div id="retention"></div>
@@ -277,8 +269,9 @@
               <div class="panel-heading">
                 <div>
                   <h2>版本分布</h2>
+                  <p>点击版本号可快速筛选</p>
                 </div>
-                <a href="#audience">查看详情 ↗</a>
+                <a href="#audience">查看全部 ↗</a>
               </div>
               <div id="version-bars"></div>
             </section>
@@ -286,33 +279,16 @@
               <div class="panel-heading">
                 <div>
                   <h2>播放体验速览</h2>
+                  <p>当前筛选范围内的播放表现</p>
                 </div>
-                <a href="#quality">查看详情 ↗</a>
+                <a href="#quality">播放质量详情 ↗</a>
               </div>
               <div id="quality-preview" class="preview-metrics"></div>
             </section>
           </div>
         </div>
         <div id="view-quality" class="view" hidden>
-          <div id="quality-cards" class="cards"></div>
-          <section class="panel" aria-labelledby="version-quality-title">
-            <div class="panel-heading">
-              <div>
-                <h2 id="version-quality-title">各版本播放质量对比</h2>
-                <p>按版本号从新到旧排列；点击版本号可直接筛选该版本</p>
-              </div>
-            </div>
-            <div class="scroll"><table id="version-quality"></table></div>
-          </section>
-          <section class="panel" aria-labelledby="http567-title">
-            <div class="panel-heading">
-              <div><h2 id="http567-title">HTTP 567 自动诊断</h2><p id="http567-count"></p></div>
-              <button id="http567-export" class="text-button" type="button">导出诊断样本</button>
-            </div>
-            <p class="muted">按顶部日期、渠道、版本及设备筛选。每个安装每天最多3份采样，不代表全部错误，也不等同最终播放失败率；未提供诊断的旧版不会补录。</p>
-            <div id="http567-groups" class="table-wrap"></div>
-            <div id="http567-samples"></div>
-          </section>
+          <div id="quality-cards" class="cards cards-4"></div>
           <section class="panel playback-error-panel">
             <div class="panel-heading">
               <div><h2>播放错误记录 <button class="help-button" data-help="playbackErrors" aria-label="播放错误说明">?</button></h2><p id="playback-error-count"></p></div>
@@ -334,6 +310,24 @@
               <div id="playback-errors"></div>
             </div>
           </section>
+          <section class="panel" aria-labelledby="version-quality-title">
+            <div class="panel-heading">
+              <div>
+                <h2 id="version-quality-title">各版本播放质量对比</h2>
+                <p>按版本号从新到旧排列；点击版本号可直接筛选该版本</p>
+              </div>
+            </div>
+            <div class="scroll"><table id="version-quality"></table></div>
+          </section>
+          <section class="panel" aria-labelledby="http567-title">
+            <div class="panel-heading">
+              <div><h2 id="http567-title">HTTP 567 自动诊断</h2><p id="http567-count"></p></div>
+              <button id="http567-export" class="button small-button" type="button">导出诊断样本</button>
+            </div>
+            <p class="muted section-note">按顶部日期、渠道、版本及设备筛选。每个安装每天最多 3 份采样，不代表全部错误，也不等同最终播放失败率；未提供诊断的旧版不会补录。</p>
+            <div id="http567-groups" class="table-wrap"></div>
+            <div id="http567-samples"></div>
+          </section>
           <section class="panel">
             <div class="panel-heading">
               <div>
@@ -349,10 +343,10 @@
                 </h2>
               </div>
               <label class="search-label"
-                >搜索异常<input
+                ><input
                   id="crash-search"
                   type="search"
-                  placeholder="异常、版本或设备"
+                  placeholder="搜索异常、版本或设备"
               /></label>
             </div>
             <div class="scroll"><table id="crashes"></table></div>
@@ -362,25 +356,25 @@
           <div id="groups" class="distribution-grid"></div>
         </div>
         <div id="view-receiving" class="view" hidden>
-          <div id="receiving-cards" class="cards"></div>
+          <div id="receiving-cards" class="cards cards-4"></div>
           <section class="panel">
             <div class="panel-heading">
               <div>
                 <h2>最近收到的数据</h2>
-                <p>最近 50 条</p>
+                <p>最近 50 条上报记录</p>
               </div>
               <label class="search-label"
-                >搜索记录<input
+                ><input
                   id="receipt-search"
                   type="search"
-                  placeholder="版本、品牌或事件类型"
+                  placeholder="搜索版本、品牌或事件类型"
               /></label>
             </div>
             <div class="scroll"><table id="receipts"></table></div>
           </section>
         </div>
         <div id="view-diagnostics" class="view" hidden>
-          <p id="diagnostic-storage" class="panel muted" role="status">正在读取存储状态…</p>
+          <p id="diagnostic-storage" class="storage-bar" role="status">正在读取存储状态…</p>
           <div class="diagnostic-grid">
             <section class="panel diagnostic-list">
               <div class="panel-heading">
@@ -390,10 +384,10 @@
                 </div>
               </div>
               <label class="search-label"
-                >查找报告<input
+                ><input
                   id="diagnostic-search"
                   type="search"
-                  placeholder="报告编号、版本、上传来源或原因"
+                  placeholder="搜索报告编号、版本或原因"
               /></label>
               <div id="diagnostic-list" aria-live="polite"></div>
             </section>
@@ -418,13 +412,13 @@
               ></div>
               <div id="diagnostic-management"></div>
               <div id="diagnostic-preview">
-                <div class="empty-cell">请选择报告</div>
+                <div class="empty-state">从左侧选择一份报告查看详情</div>
               </div>
             </section>
           </div>
         </div>
         <footer>
-          <span>UTC日期 · 北京时间08:00换日</span
+          <span>UTC 日期 · 北京时间 08:00 换日</span
           ><button id="toggle-notes" class="text-button" aria-expanded="false">
             这些数字怎么算 ⌄
           </button>
@@ -445,6 +439,7 @@
       </div>
     </main>
     <div id="toast" role="status" hidden></div>
+    <div id="help-tooltip" role="tooltip" hidden></div>
     <dialog id="help-dialog" aria-labelledby="help-title">
       <div class="help-heading">
         <h2 id="help-title"></h2>
