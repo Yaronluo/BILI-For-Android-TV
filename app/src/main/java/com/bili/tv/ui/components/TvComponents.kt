@@ -468,13 +468,13 @@ fun VideoCard(
                         ),
                     ),
             ) {
-                if (imageUrl.isNotBlank()) {
+                rememberVideoCoverImageRequest(
+                    url = imageUrl,
+                    width = VIDEO_COVER_WIDTH,
+                    height = VIDEO_COVER_HEIGHT,
+                )?.let { imageRequest ->
                     AsyncImage(
-                        model = rememberVideoCoverImageRequest(
-                            url = imageUrl,
-                            width = VIDEO_COVER_WIDTH,
-                            height = VIDEO_COVER_HEIGHT,
-                        ),
+                        model = imageRequest,
                         contentDescription = video.title,
                         contentScale = ContentScale.Crop,
                         onSuccess = { requestHostFrame() },

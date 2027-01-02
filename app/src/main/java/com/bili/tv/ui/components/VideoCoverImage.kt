@@ -23,13 +23,22 @@ internal fun videoCoverThumbnailUrl(
     return "$url@${width}w_${height}h_1c.webp"
 }
 
-private fun videoCoverImageRequest(
-    context: Context,
+internal fun videoCoverRequestUrl(
     url: String,
     width: Int,
     height: Int,
+): String? {
+    val trimmed = url.trim()
+    if (trimmed.isEmpty()) return null
+    return videoCoverThumbnailUrl(trimmed, width, height)
+}
+
+private fun videoCoverImageRequest(
+    context: Context,
+    thumbnailUrl: String,
+    width: Int,
+    height: Int,
 ): ImageRequest {
-    val thumbnailUrl = videoCoverThumbnailUrl(url, width, height)
     val cacheKey = HOME_COVER_CACHE_KEY_PREFIX + thumbnailUrl
     return ImageRequest.Builder(context)
         .data(thumbnailUrl)
@@ -48,15 +57,17 @@ internal fun rememberVideoCoverImageRequest(
     url: String,
     width: Int,
     height: Int,
-): ImageRequest {
+): ImageRequest? {
     val context = LocalContext.current
     return remember(context, url, width, height) {
-        videoCoverImageRequest(
-            context = context,
-            url = url,
-            width = width,
-            height = height,
-        )
+        videoCoverRequestUrl(url, width, height)?.let { thumbnailUrl ->
+            videoCoverImageRequest(
+                context = context,
+                thumbnailUrl = thumbnailUrl,
+                width = width,
+                height = height,
+            )
+        }
     }
 }
 

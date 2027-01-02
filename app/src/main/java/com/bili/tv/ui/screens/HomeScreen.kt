@@ -2543,17 +2543,19 @@ internal fun PosterVideoCard(
                         ),
                     ),
             ) {
-            AsyncImage(
-                model = rememberVideoCoverImageRequest(
-                    url = video.coverUrl,
-                    width = com.bili.tv.ui.components.HOME_POSTER_COVER_WIDTH,
-                    height = com.bili.tv.ui.components.HOME_POSTER_COVER_HEIGHT,
-                ),
-                contentDescription = video.title,
-                contentScale = ContentScale.Crop,
-                onSuccess = { requestHostFrame() },
-                modifier = Modifier.fillMaxSize(),
-            )
+            rememberVideoCoverImageRequest(
+                url = video.coverUrl,
+                width = com.bili.tv.ui.components.HOME_POSTER_COVER_WIDTH,
+                height = com.bili.tv.ui.components.HOME_POSTER_COVER_HEIGHT,
+            )?.let { imageRequest ->
+                AsyncImage(
+                    model = imageRequest,
+                    contentDescription = video.title,
+                    contentScale = ContentScale.Crop,
+                    onSuccess = { requestHostFrame() },
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -2650,17 +2652,19 @@ internal fun LandscapePosterVideoCard(
                         ),
                     ),
             ) {
-                AsyncImage(
-                    model = rememberVideoCoverImageRequest(
+                rememberVideoCoverImageRequest(
                     url = video.landscapeCoverUrl.ifBlank { video.coverUrl },
                     width = com.bili.tv.ui.components.VIDEO_COVER_WIDTH,
                     height = com.bili.tv.ui.components.VIDEO_COVER_HEIGHT,
-                ),
-                contentDescription = video.title,
-                contentScale = ContentScale.Crop,
-                onSuccess = { requestHostFrame() },
-                modifier = Modifier.fillMaxSize(),
-            )
+                )?.let { imageRequest ->
+                    AsyncImage(
+                        model = imageRequest,
+                        contentDescription = video.title,
+                        contentScale = ContentScale.Crop,
+                        onSuccess = { requestHostFrame() },
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
             Box(
                 modifier = Modifier
                     .fillMaxSize()
